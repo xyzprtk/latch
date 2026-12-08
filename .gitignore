@@ -1,4 +1,3 @@
-agents/
 .env
 *.local
 __pycache__/
