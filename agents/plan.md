@@ -15,7 +15,7 @@ How we work in every phase:
 
 | Phase | Name | Outcome | Status |
 |---|---|---|---|
-| 1 | Foundations | A loop that talks to a real model and records everything | Not started |
+| 1 | Foundations | A loop that talks to a real model and records everything | Done |
 | 2 | Tools and sandbox | An agent that can safely work on a repository | Not started |
 | 3 | Evals | A benchmark that produces a trustworthy score | Not started |
 | 4 | Context and reliability | Long runs that stay cheap and recover from failure | Not started |
@@ -32,17 +32,17 @@ How we work in every phase:
 
 ### Work
 
-- [ ] Project skeleton: `uv`, `src/` layout, Ruff, mypy, pytest, a CI workflow
-- [ ] Provider probe script that answers architecture.md section 9 and records current limits, prices, and retention terms
-- [ ] Message and event types, including exact prompt and tool snapshots and reasoning text
-- [ ] Session log: append, read, rebuild conversation
-- [ ] `ModelClient` interface and the scripted fake model
-- [ ] Chat completions adapter with streaming
-- [ ] Retry policy
-- [ ] Token and cost accounting
-- [ ] The agent loop, with a single trivial tool (`echo`) to prove the tool path
-- [ ] Step, cost, and time limits with recorded stop reasons, including `infra_error`
-- [ ] `latch run` in headless mode
+- [x] Project skeleton: `uv`, `src/` layout, Ruff, mypy, pytest, a CI workflow
+- [x] Provider probe script that answers architecture.md section 9 and records current limits, prices, and retention terms (ran 2026-12-23)
+- [x] Message and event types, including exact prompt and tool snapshots and reasoning text
+- [x] Session log: append, read, rebuild conversation
+- [x] `ModelClient` interface and the scripted fake model
+- [x] Chat completions adapter with streaming
+- [x] Retry policy
+- [x] Token and cost accounting
+- [x] The agent loop, with a single trivial tool (`echo`) to prove the tool path
+- [x] Step, cost, and time limits with recorded stop reasons, including `infra_error`
+- [x] `latch run` in headless mode
 
 ### Edge cases
 

@@ -80,6 +80,8 @@ The eval runner is a client of the agent loop, the same as the command line is. 
 ```
 latch/
 ├── agents/                    # project docs (this folder)
+├── scripts/
+│   └── probe_provider.py      # checks provider facts in section 9
 ├── src/latch/
 │   ├── cli.py                 # command-line entry points
 │   ├── config.py              # settings, loaded from file + environment
@@ -100,6 +102,7 @@ latch/
 │   ├── tools/
 │   │   ├── base.py            # Tool interface, ToolResult
 │   │   ├── registry.py        # lookup, validation, dispatch
+│   │   ├── echo.py            # trivial tool proving the tool path
 │   │   ├── truncate.py        # output caps
 │   │   ├── files.py           # read_file, write_file, edit_file
 │   │   ├── search.py          # list_files, grep
@@ -163,11 +166,11 @@ Everything that happens in a run is an event. Each event has a session id, a seq
 | Event | Records |
 |---|---|
 | `session_started` | Exact system prompt, tool definitions and schemas, configuration snapshot, and fingerprint |
-| `user_message` | The request |
+| `user_message` | The request, and whether a human or the harness wrote it |
 | `model_request` | Model, message count, estimated input tokens, attempt number |
 | `model_response` | Text, reasoning text, tool calls (including raw arguments), finish reason, token usage, cost, latency |
-| `tool_started` | Tool name and arguments |
-| `tool_finished` | Result, duration, error flag, truncation flag |
+| `tool_started` | Tool call id, name, raw and parsed arguments |
+| `tool_finished` | Tool call id, name, result, duration, error and truncation flags |
 | `permission_decision` | Tool, rule that matched, outcome |
 | `context_edited` | What was cleared or summarised, tokens before and after |
 | `error` | Kind, message, whether it was retried |
@@ -196,23 +199,27 @@ class ModelClient(Protocol):
 - **`scripted.py`** returns replies from a list written in a test. All unit tests of the loop use it.
 - **`replay.py`** records real replies to a file once and plays them back, so integration tests use realistic data without network access.
 
-**Provider: OpenCode Go.** Facts taken from its documentation on 2026-11-16. They are a snapshot, and the retention date in section 10 has passed, so the first task of Phase 1 re-verifies the current terms, limits, and prices before any code is sent:
+**Provider: OpenCode Go.** Facts were re-checked on 2026-12-23 by `scripts/probe_provider.py` (section 9):
 
-| Item | Value |
+| Item | Verified value |
 |---|---|
-| Base URL | `https://opencode.ai/inference/go/` |
-| Path for our models | `openai/v1/chat/completions` |
+| Base URL | `https://opencode.ai/inference/go/openai/v1` |
+| Chat endpoint | `/chat/completions` |
 | Primary model | `deepseek-v4.1-flash` |
 | Comparison model | `glm-5.3-flash` |
 | Model list | `https://opencode.ai/inference/go/v1/models` |
-| Limits | A monthly dollar cap per model; 20% of it per 5 hours and 50% per week |
-| Caching | Send a stable `x-opencode-session` header per conversation |
+| Usage endpoint | `https://opencode.ai/inference/go/v1/usage` |
+| Context / max output | DeepSeek: 1,000,000 / 384,000. GLM: 1,000,000 / 131,072 |
+| Prices per 1M tokens (input / cached read / output) | DeepSeek: $0.15 / $0.003 / $0.60. GLM: $0.15 / $0.03 / $0.50 |
+| Peak pricing | DeepSeek list price doubles on weekdays 01:00-04:00 and 06:00-10:00 UTC |
+| Included monthly usage | $100 DeepSeek, $60 GLM; 5-hour limit is 20% and weekly limit is 50% of the monthly allowance; weekly resets Monday 00:00 UTC |
+| Caching | A stable `x-opencode-session` header per conversation |
 
-With a $100 monthly cap on DeepSeek V4.1 Flash, the usable budget is $20 per 5 hours and $50 per week. The eval runner is designed around those windows (section 6.5).
+A stream sends usage in its final chunk when `stream_options.include_usage` is set. Usage includes `prompt_tokens`, `completion_tokens`, `prompt_tokens_details.cached_tokens`, `completion_tokens_details.reasoning_tokens`, plus `opencode.list_cost` and `allowance`. The plain `cost` field is 0 under a Go subscription, so Latch records `opencode.list_cost` as its cost and falls back to `pricing.py` when a reply gives no cost. The fallback uses base prices and does not apply DeepSeek's peak multiplier; the provider-reported list cost does.
 
-Some older third-party pages give the base URL as `https://opencode.ai/zen/go/v1`. A small script confirms the URL and answers the open questions in section 9, and the current retention terms are recorded alongside its output.
+Both models stream tool call fragments and return a separate `reasoning_content` field. A tool round trip succeeded both with and without `reasoning_content` sent back, so Latch stores reasoning text in the log and omits it from the next wire request.
 
-**Retries.** Retried: timeouts, connection errors, HTTP 429, and 5xx, with exponential backoff and random jitter, honouring `Retry-After`. Not retried: other 4xx. A context-length error is handed to the context manager instead.
+**Retries.** Retried: timeouts, connection errors, HTTP 429 rate limits, and 5xx, with exponential backoff and random jitter, honouring `Retry-After`. Not retried: other 4xx. A 429 is classified as an OpenCode Go usage limit when its body looks like an allowance or subscription limit, or when the usage endpoint reports a `rate-limited` meter. That raises `UsageLimitError` so the eval runner can pause. The live limit was not hit during the probe, so the 429 body itself was not observed; the usage endpoint is the documented reliable signal. A context-length error is handed to the context manager instead.
 
 A model request is safe to retry because nothing has been executed yet. Tool calls are never retried by the harness; the model decides.
 
@@ -521,19 +528,19 @@ Latch's own test suite is scored with mutation testing, since a project about te
 
 ---
 
-## 9. Open questions to settle in Phase 1
+## 9. Provider questions answered in Phase 1
 
-These depend on how the provider behaves and are answered by the Phase 1 probe script or by checking current provider documentation before any design is built on them.
+`scripts/probe_provider.py` ran on 2026-12-23. The answers are in section 5.1; the short version:
 
-1. Is the base URL `inference/go` as documented?
-2. Do both models accept tool definitions and return well-formed tool calls?
-3. Does a streamed reply include token usage, and does it report cached tokens?
-4. Do these models return separate reasoning text, and must it be sent back on the next request?
-5. What exact response signals that a usage limit is used up?
-6. How many requests can run at once?
-7. What are the context window and maximum output for each model?
-8. What are the per-token prices, for the cost table in `pricing.py`?
-9. Are the retention terms still zero-day now that the 2026-11-30 agreement has ended?
+1. Base URL: `https://opencode.ai/inference/go/openai/v1`, chat path `/chat/completions`.
+2. Both models accept tool definitions and returned well-formed streamed tool calls.
+3. Yes, with `stream_options.include_usage`. The final chunk includes prompt and completion tokens, cached and reasoning tokens, list cost, and allowance.
+4. Both return `reasoning_content`. Sending it back or omitting it both succeeded; Latch logs it and omits it on the wire.
+5. The usage endpoint's `rate-limited` meter status and a 429 error. The exact 429 body was not observed because the live limit was not hit; the adapter checks the usage endpoint on 429.
+6. Four concurrent requests succeeded. The provider's hard concurrency ceiling was not probed.
+7. Context and output limits are in section 5.1.
+8. Prices are in section 5.1 and `pricing.py`.
+9. Retention terms were checked on 2026-12-23 (section 10).
 
 ---
 
@@ -543,4 +550,4 @@ These depend on how the provider behaves and are answered by the Phase 1 probe s
 - Benchmark tasks are written for this project or taken from permissively licensed repositories at a fixed commit, with the licence recorded.
 - The API key is read from the environment, never written to a log, and never passed into a container.
 - `latch chat` asks for confirmation before first sending a directory's contents to the provider and names the directory, so an employer codebase cannot be sent by accident. Confirmation is per directory and never bypassed by a saved permission.
-- OpenCode's documentation listed zero-day retention for the DeepSeek models under an agreement that ran to 2026-11-30. That date has passed. Re-check the current terms before Phase 1 and before any later full benchmark run, and record the date checked.
+- On 2026-12-23, OpenCode Go listed zero-day retention and no training for both DeepSeek V4.1 Flash 1214 and GLM-5.3-Flash. DeepSeek's ZDR agreement is valid through 2026-12-31 and renewed monthly. Re-check before the Phase 6 full runs and again after 2026-12-31.
