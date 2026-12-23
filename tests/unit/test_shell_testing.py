@@ -39,6 +39,10 @@ async def test_bash_reports_exit_code_output_and_timeout(tmp_path: Path) -> None
     assert "exit_code: 7" in failed.content
     assert "bad" in failed.content
 
+    killed = await tool.run(BashInput(command="exit 137"), ctx)
+    assert "exit_code: 137" in killed.content
+    assert "memory or resource limit" in killed.content
+
     timed = await tool.run(BashInput(command="sleep 5", timeout_s=0.2), ctx)
     assert timed.is_error is True
     assert "timed_out: true" in timed.content

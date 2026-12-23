@@ -76,7 +76,7 @@ class LargeTool:
 
     async def run(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
         del args, ctx
-        return ToolResult(content="\n".join(f"row {n}" for n in range(1, 1001)))
+        return ToolResult(content="\n".join(f"row {n}" for n in range(1, 50001)))
 
 
 class BrokenSandbox:
@@ -643,14 +643,14 @@ async def test_long_tool_output_is_capped_and_saved_outside_workspace(tmp_path: 
     )
     finished = [event for event in events if isinstance(event, ToolFinishedEvent)][0]
     assert finished.truncated is True
-    assert "800 lines omitted" in finished.result
+    assert "49800 lines omitted" in finished.result
     assert "row 1" in finished.result
-    assert "row 1000" in finished.result
+    assert "row 50000" in finished.result
     assert "/artifacts/tool-c1.txt" in finished.result
     artifacts = tmp_path / "artifacts"
     full_output = (artifacts / "tool-c1.txt").read_text(encoding="utf-8")
     assert full_output.startswith("row 1\n")
-    assert full_output.endswith("row 1000")
+    assert full_output.endswith("row 50000")
     assert not (tmp_path / "workspace" / "tool-c1.txt").exists()
 
 
