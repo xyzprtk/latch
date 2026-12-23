@@ -25,6 +25,11 @@ class BashTool:
         parts = [f"exit_code: {result.exit_code}"]
         if result.timed_out:
             parts.append(f"timed_out: true (limit {args.timeout_s}s)")
+        if result.exit_code == 137 and not result.timed_out:
+            parts.append(
+                "note: process was killed with SIGKILL (exit 137); "
+                "it may have hit a memory or resource limit."
+            )
         if result.stdout:
             parts.append("stdout:\n" + result.stdout)
         if result.stderr:
