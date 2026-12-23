@@ -1,3 +1,4 @@
+import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,27 +22,27 @@ from latch.core.messages import (
     ToolResultMessage,
     UserMessage,
 )
+from latch.core.migrations import apply_migrations
+from latch.core.sqlite_connection import connect_sqlite
 
 EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 TEvent = TypeVar("TEvent", bound=EventBase)
 INTERRUPTED_RESULT = "Interrupted: the process stopped before this tool returned."
 
 
-class SessionLogError(RuntimeError):
+class SessionStoreError(RuntimeError):
     pass
 
 
-class SessionLog:
-    def __init__(self, path: Path, session_id: str | None = None) -> None:
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        existing = read_events(self.path) if self.path.exists() else []
-        existing_id = existing[0].session_id if existing else None
-        if session_id and existing_id and session_id != existing_id:
-            raise SessionLogError(
-                f"Session log belongs to {existing_id!r}, not {session_id!r}"
-            )
-        self.session_id = session_id or existing_id or uuid.uuid4().hex
+SessionLogError = SessionStoreError
+
+
+class SessionStore:
+    def __init__(self, db_path: Path, session_id: str | None = None) -> None:
+        self.db_path = Path(db_path)
+        apply_migrations(self.db_path)
+        self.session_id = session_id or uuid.uuid4().hex
+        existing = self.events()
         self._next_seq = existing[-1].seq + 1 if existing else 1
 
     def emit(self, event_cls: type[TEvent], **fields: Any) -> TEvent:
@@ -51,41 +52,67 @@ class SessionLog:
             timestamp=datetime.now(UTC),
             **fields,
         )
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(event.model_dump_json() + "\n")
-            handle.flush()
+        payload = event.model_dump_json()
+        event_type = str(event.model_dump(mode="json")["event_type"])
+        conn = connect_sqlite(self.db_path)
+        try:
+            try:
+                with conn:
+                    conn.execute(
+                        "INSERT INTO events "
+                        "(session_id, seq, timestamp, schema_version, event_type, payload) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            self.session_id,
+                            event.seq,
+                            event.timestamp.isoformat(),
+                            event.schema_version,
+                            event_type,
+                            payload,
+                        ),
+                    )
+            except sqlite3.IntegrityError as exc:
+                raise SessionStoreError(
+                    f"Could not append event {event.seq} to session {self.session_id}"
+                ) from exc
+        finally:
+            conn.close()
         self._next_seq += 1
         return event
 
+    def events(self) -> list[Event]:
+        return read_events(self.db_path, self.session_id)
 
-def _parse_events(path: Path) -> tuple[list[Event], bool]:
-    if not path.exists():
-        return [], False
-    raw = path.read_text(encoding="utf-8")
-    lines = raw.splitlines()
-    events: list[Event] = []
-    saw_event_id: str | None = None
-    for index, line in enumerate(lines):
-        if not line.strip():
-            continue
+
+def read_events(db_path: Path, session_id: str) -> list[Event]:
+    db_path = Path(db_path)
+    if not db_path.exists():
+        return []
+    conn = connect_sqlite(db_path)
+    try:
         try:
-            event = EVENT_ADAPTER.validate_json(line)
+            rows = conn.execute(
+                "SELECT seq, payload FROM events WHERE session_id = ? ORDER BY seq",
+                (session_id,),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise SessionStoreError(f"Could not read events from {db_path}: {exc}") from exc
+    finally:
+        conn.close()
+
+    events: list[Event] = []
+    for expected_seq, (seq, payload) in enumerate(rows, start=1):
+        try:
+            event = EVENT_ADAPTER.validate_json(payload)
         except (ValidationError, ValueError) as exc:
-            if index == len(lines) - 1 and not raw.endswith("\n"):
-                return events, True
-            raise SessionLogError(f"Invalid event on line {index + 1} of {path}") from exc
-        if saw_event_id is None:
-            saw_event_id = event.session_id
-        elif event.session_id != saw_event_id:
-            raise SessionLogError(f"Mixed session ids in {path}")
-        if events and event.seq <= events[-1].seq:
-            raise SessionLogError(f"Non-increasing sequence number on line {index + 1} of {path}")
+            raise SessionStoreError(
+                f"Invalid event payload for session {session_id} at seq {seq}"
+            ) from exc
+        if event.session_id != session_id or event.seq != seq or seq != expected_seq:
+            raise SessionStoreError(
+                f"Stored event does not match its row for session {session_id} at seq {seq}"
+            )
         events.append(event)
-    return events, False
-
-
-def read_events(path: Path) -> list[Event]:
-    events, _ = _parse_events(Path(path))
     return events
 
 
@@ -116,16 +143,10 @@ def rebuild_conversation(events: list[Event]) -> list[Message]:
     return messages
 
 
-def repair_session(path: Path) -> list[Event]:
-    path = Path(path)
-    events, had_partial_line = _parse_events(path)
+def repair_session(db_path: Path, session_id: str) -> list[Event]:
+    events = read_events(db_path, session_id)
     if not events:
-        raise SessionLogError(f"No events in {path}")
-    if had_partial_line:
-        with path.open("w", encoding="utf-8") as handle:
-            for event in events:
-                handle.write(event.model_dump_json() + "\n")
-            handle.flush()
+        raise SessionStoreError(f"No events for session {session_id!r} in {db_path}")
 
     tool_calls: dict[str, ToolCall] = {}
     finished_ids: set[str] = set()
@@ -137,17 +158,15 @@ def repair_session(path: Path) -> list[Event]:
             finished_ids.add(event.tool_call_id)
 
     missing = [call for call in tool_calls.values() if call.id not in finished_ids]
-    if missing:
-        log = SessionLog(path, session_id=events[0].session_id)
-        for call in missing:
-            log.emit(
-                ToolFinishedEvent,
-                tool_call_id=call.id,
-                name=call.name,
-                result=INTERRUPTED_RESULT,
-                duration_ms=0,
-                is_error=True,
-                truncated=False,
-            )
-        events, _ = _parse_events(path)
-    return events
+    store = SessionStore(db_path, session_id=session_id)
+    for call in missing:
+        store.emit(
+            ToolFinishedEvent,
+            tool_call_id=call.id,
+            name=call.name,
+            result=INTERRUPTED_RESULT,
+            duration_ms=0,
+            is_error=True,
+            truncated=False,
+        )
+    return read_events(db_path, session_id)

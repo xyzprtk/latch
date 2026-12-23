@@ -27,7 +27,7 @@ from latch.core.messages import (
     ToolResultMessage,
     UserMessage,
 )
-from latch.core.session import SessionLog
+from latch.core.session import SessionStore
 from latch.models.base import (
     AttemptFailed,
     AttemptStarted,
@@ -58,7 +58,7 @@ TRUNCATED_REPLY_NOTE = (
 @dataclass(frozen=True)
 class RunResult:
     session_id: str
-    session_path: Path
+    database_path: Path
     stop_reason: StopReason
     final_text: str
     steps: int
@@ -179,7 +179,7 @@ def _resolve_usage(
 
 async def run_loop(
     *,
-    log: SessionLog,
+    log: SessionStore,
     user_task: str,
     model: str,
     client: ModelClient,
@@ -448,7 +448,7 @@ async def run_loop(
     )
     run_result = RunResult(
         session_id=log.session_id,
-        session_path=log.path,
+        database_path=log.db_path,
         stop_reason=stop_reason,
         final_text=final_text,
         steps=budget.steps,
