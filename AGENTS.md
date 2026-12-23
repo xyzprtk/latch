@@ -160,10 +160,9 @@ Never report success you have not observed.
 - Common ports: 3000/3001 Next, 8000 FastAPI, 4319 / 4312 demo apps, 6333 Qdrant, 11434 Ollama.
 - Timezone is Asia/Kolkata (+05:30). Relevant when backdating commits.
 - Desktop is Hyprland + Waybar + Kanshi on Wayland, driven from dotfiles in `/home/prtk/.config`.
-- In this repo, check `.agents/skills/` first. Machine-wide skills live in
-  `/home/prtk/.agents/skills/` (about 60). Check there before hand-rolling a
-  process: `grill-me`, `devise-plan`, `phased-implementation`, `tdd`, `session-handoff`,
-  `agent-browser`, `shadcn`, `next-best-practices`, `no-ai-slop`, `critique`.
+- Machine-wide skills live in `/home/prtk/.agents/skills/` (about 60). Check there
+  before hand-rolling a process: `grill-me`, `devise-plan`, `phased-implementation`, `tdd`,
+  `session-handoff`, `agent-browser`, `shadcn`, `next-best-practices`, `no-ai-slop`, `critique`.
 - `webfetch` fails often. Prefer `curl` via bash, or `gh` for GitHub, or `agent-browser`.
 
 ## 11. Never do these
@@ -191,5 +190,3 @@ Never report success you have not observed.
 - **Python tooling:** this repo uses `uv` (see `agents/architecture.md` section 8), overriding
   the `pip` + `requirements.txt` default in section 10.
 - **Data:** only open-source code is ever sent to the model. Never point Latch at employer code.
-- **Skills for this repo** live in `.agents/skills/`: `grill-me` (stress-test a plan), `tdd`
-  (red/green loop with evidence), `design-taste-frontend` (UI work such as the HTML eval report).
