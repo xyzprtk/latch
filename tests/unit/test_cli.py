@@ -1,18 +1,46 @@
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
 import latch.cli as cli
-from latch.models.scripted import ScriptedModel, ScriptedReply
+from latch.models.scripted import ScriptedModel, ScriptedReply, tool_call
+from latch.sandbox.local import LocalSandbox
+
+
+class FakeContainerSandbox:
+    kwargs_seen: list[dict[str, Any]] = []
+
+    def __init__(self, **kwargs: Any) -> None:
+        type(self).kwargs_seen.append(kwargs)
+        self.workspace = Path(kwargs["workspace"])
+        self.artifacts_dir = Path(kwargs["artifacts_dir"])
+        self._inner = LocalSandbox(self.workspace)
+        self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+
+    async def start(self) -> None:
+        return None
+
+    async def exec(self, command: str, timeout_s: float):  # type: ignore[no-untyped-def]
+        return await self._inner.exec(command, timeout_s)
+
+    async def read_file(self, path: str) -> bytes:
+        return await self._inner.read_file(path)
+
+    async def write_file(self, path: str, data: bytes) -> None:
+        await self._inner.write_file(path, data)
+
+    async def close(self) -> None:
+        await self._inner.close()
 
 
 class FakeClient:
     replies: list[object] = []
-    kwargs_seen: list[dict[str, object]] = []
+    kwargs_seen: list[dict[str, Any]] = []
 
-    def __init__(self, **kwargs: object) -> None:
+    def __init__(self, **kwargs: Any) -> None:
         type(self).kwargs_seen.append(kwargs)
         self._inner = ScriptedModel(list(type(self).replies))
 
@@ -23,21 +51,46 @@ class FakeClient:
         return None
 
 
-def test_cli_runs_and_writes_session_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _invoke(
+    tmp_path: Path,
+    source: Path,
+    args: list[str],
+    *,
+    api_key: str = "test-key",
+):  # type: ignore[no-untyped-def]
+    runner = CliRunner()
+    return runner.invoke(
+        cli.app,
+        [
+            "run",
+            "say hello",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+            *args,
+        ],
+        env={"OPENCODE_API_KEY": api_key},
+    )
+
+
+def test_cli_runs_with_sqlite_store_and_untouched_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
     FakeClient.replies = [ScriptedReply(text="Hello from Latch")]
     FakeClient.kwargs_seen = []
+    FakeContainerSandbox.kwargs_seen = []
     monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
 
-    runner = CliRunner()
-    result = runner.invoke(
-        cli.app,
-        ["run", "say hello", "--max-steps", "3"],
-        env={"OPENCODE_API_KEY": "test-key"},
-    )
+    result = _invoke(tmp_path, source, ["--max-steps", "3"])
     assert result.exit_code == 0, result.output
     assert "Hello from Latch" in result.output
-    db = tmp_path / ".latch" / "latch.db"
+    assert "Stop: completed" in result.output
+    db = tmp_path / "state" / "latch.db"
     assert db.exists()
     conn = sqlite3.connect(db)
     payloads = [
@@ -49,6 +102,35 @@ def test_cli_runs_and_writes_session_log(tmp_path: Path, monkeypatch: pytest.Mon
     assert "test-key" not in text
     assert b"test-key" not in db.read_bytes()
     assert FakeClient.kwargs_seen[0]["api_key"] == "test-key"
+    assert (source / "app.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert sorted(path.name for path in source.iterdir()) == ["app.py"]
+    assert FakeContainerSandbox.kwargs_seen[0]["image"] == "latch-bench/py312:dev"
+
+
+def test_cli_tool_edit_and_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("old\n", encoding="utf-8")
+    FakeClient.replies = [
+        ScriptedReply(
+            tool_calls=[
+                tool_call(
+                    "write_file",
+                    {"path": "new.txt", "content": "created\n"},
+                    call_id="c1",
+                )
+            ],
+            finish_reason="tool_calls",
+        ),
+        ScriptedReply(text="done"),
+    ]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+
+    result = _invoke(tmp_path, source, ["--apply"])
+    assert result.exit_code == 0, result.output
+    assert (source / "new.txt").read_text(encoding="utf-8") == "created\n"
+    assert "Applied 1 changed paths" in result.output
 
 
 def test_cli_missing_api_key_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,11 +145,30 @@ def test_cli_non_completed_run_exits_nonzero(
 ) -> None:
     from latch.models.base import ProviderError
 
+    source = tmp_path / "repo"
+    source.mkdir()
     FakeClient.replies = [ProviderError("bad request", status_code=400)]
     monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
 
-    runner = CliRunner()
-    result = runner.invoke(cli.app, ["run", "hi"], env={"OPENCODE_API_KEY": "test-key"})
+    result = _invoke(tmp_path, source, [])
     assert result.exit_code == 1
     assert "Run stopped: model_error" in result.output
+
+
+def test_cli_sandbox_start_error_is_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from latch.sandbox.base import SandboxInfraError
+
+    source = tmp_path / "repo"
+    source.mkdir()
+
+    class BrokenSandbox(FakeContainerSandbox):
+        async def start(self) -> None:
+            raise SandboxInfraError("docker is not running")
+
+    monkeypatch.setattr(cli, "ContainerSandbox", BrokenSandbox)
+    result = _invoke(tmp_path, source, [])
+    assert result.exit_code == 1
+    assert "docker is not running" in result.output

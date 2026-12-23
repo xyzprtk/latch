@@ -14,6 +14,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked
+      - name: Build sandbox image
+        run: docker build -t latch-bench/py312:dev -f bench/images/py312.Dockerfile .
       - run: uv run ruff check .
       - run: uv run mypy
       - run: uv run pytest
