@@ -24,6 +24,13 @@ How we work in every phase:
 
 ---
 
+## Tracked decisions
+
+- [ ] Switch the session store from JSON Lines to local SQLite (chosen for the local single-user version; Phase 1 still uses JSON Lines). See `architecture.md` section 11.
+- [ ] Revisit self-hosted or hosted deployment only after the harness features and benchmark are complete, performance is good, and shared or online use is actually needed. No deployment work is planned in Phases 1 to 6.
+
+---
+
 ## Phase 1: Foundations
 
 **Goal:** `latch run "say hello"` sends a request to DeepSeek through OpenCode Go, streams the reply, and writes a complete session log. The same loop runs in tests with a fake model.
@@ -442,7 +449,7 @@ How we work in every phase:
 
 ## What "production" would add beyond this plan
 
-It helps to be able to name what was left out on purpose.
+It helps to be able to name what was left out on purpose. None of this is planned until the local single-user version is complete and a real need appears; see `architecture.md` section 11 for the deployment stance.
 
 | Area | Latch | A production service |
 |---|---|---|

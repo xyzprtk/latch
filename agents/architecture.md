@@ -28,7 +28,7 @@ The benchmark is the centre of the project. The harness is what it measures.
 - A general-purpose coding agent.
 - Languages other than Python in the tasks.
 - Multiple agents, sub-agents, or plugins.
-- A web interface.
+- A web interface or hosted service in the first version; see section 11.
 - Providers other than OpenCode Go in the first version.
 
 ---
@@ -525,6 +525,7 @@ Latch's own test suite is scored with mutation testing, since a project about te
 | Benign source controls | The two-direction rule alone | Catches suites that kill mutants by hashing or inspecting source text rather than testing behaviour |
 | Separate `latch_bench` package | Evals inside the harness package | Makes "the harness never imports evals" enforceable by a test |
 | Host-side session workspace copy | Running the container directly on the input directory | Original stays untouched, workspace persists for resume, and changes are applied explicitly |
+| Local, single-user app first | Team or hosted service now | Finish the harness features, benchmark, and performance before adding deployment concerns; see section 11 |
 
 ---
 
@@ -551,3 +552,17 @@ Latch's own test suite is scored with mutation testing, since a project about te
 - The API key is read from the environment, never written to a log, and never passed into a container.
 - `latch chat` asks for confirmation before first sending a directory's contents to the provider and names the directory, so an employer codebase cannot be sent by accident. Confirmation is per directory and never bypassed by a saved permission.
 - On 2026-12-23, OpenCode Go listed zero-day retention and no training for both DeepSeek V4.1 Flash 1214 and GLM-5.3-Flash. DeepSeek's ZDR agreement is valid through 2026-12-31 and renewed monthly. Re-check before the Phase 6 full runs and again after 2026-12-31.
+
+---
+
+## 11. Deployment stance
+
+Recorded 2026-12-23.
+
+- Latch stays a **local, single-user application** for now. The priority is finishing the planned harness features, the benchmark, and performance and cost results.
+- No web server, accounts, job queue, hosted API, or deployment work in Phases 1 to 6.
+- Runs use local Docker or Podman on the user's machine, and data stays under `.latch/` on that machine.
+- **Storage direction:** local SQLite is the chosen database for this single-user version. The Phase 1 session store still writes JSON Lines files; switching it to SQLite is a pending change before the store is relied on further.
+- Postgres is deferred until a self-hosted team version or hosted version is actually needed.
+- Revisit deployment only after the harness is complete and performance is good, and only if there is a real need for shared or online use. A self-hosted version would add a web app, API, worker, Postgres, a job queue, and container or microVM sandboxes. A hosted version would add separate sandbox hosts, object storage, authentication, quotas, and monitoring.
+- Keep the storage, model, and sandbox layers behind interfaces so a later self-hosted or hosted version does not require rewriting the agent loop.
