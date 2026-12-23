@@ -186,7 +186,7 @@ These are two different defences:
 - A **sandbox** limits what a command *can* do: it runs in a container with no access to the rest of the machine, no network, and capped memory and time.
 - **Permissions** decide what the agent *may* do: rules that allow, deny, or ask a human before a tool runs.
 
-The sandbox is the real protection. Instructions in a prompt are not a security boundary, because text the model reads (a file, a web page, a test log) can contain instructions of its own. This is called **prompt injection**, and the only reliable defence is that the agent cannot do harm even if it is fooled.
+The sandbox is the real protection. Instructions in a prompt are not a security boundary, because text the model reads (a file, a web page, a test log) can contain instructions of its own. This is called **prompt injection**, and the only reliable defence is that the agent cannot do harm even if it is fooled. Good defaults are a read-only root filesystem, a writable copy of the workspace, no host socket or devices, dropped capabilities, no network, and limits on memory, CPU, processes, and time.
 
 ### 4.6 Session store
 
@@ -242,8 +242,11 @@ The ideas that matter:
 - **Repeat every task.** Models are random. One run is an anecdote, so each task runs several times and the result is a rate with a margin of error.
 - **Measure cost alongside success.** A harness that solves 5% more tasks for three times the money is not obviously better.
 - **Make graders hard to cheat.** An agent told to "make the tests pass" may delete the tests. A grader has to check that the goal was met honestly.
+- **Treat agent-written tests as untrusted code.** They run during grading. Keep hidden answers out of every process and container that runs them: the grader prepares one code variant on the host, starts a clean container with only that variant, and reads the result from outside.
+- **Check benign changes.** The tests must still pass on comments, formatting, and behaviour-preserving renames. A suite that fails on any source change, for example by hashing the file, would otherwise "catch" every mutant without testing anything.
 - **Test the grader.** A known-good solution must pass, doing nothing must fail, and a known cheat must fail.
 - **Separate tuning from reporting.** If you adjust prompts while watching one set of tasks, your score on that set is inflated. Keep some tasks aside and only run them for the final numbers.
+- **Do not score a dirty tree.** Record content hashes of the code and environment with the result; keep runs from uncommitted changes out of reported numbers.
 - **Ablate.** Turn one feature off, re-run, and report the difference. This is how you know which parts of the harness earn their place.
 
 ---
@@ -260,6 +263,7 @@ The ideas that matter:
 | **Runaway cost** | One run burns a day's budget | No per-run limits |
 | **Premature stop** | The agent announces success without checking | Nothing prompts it to verify; the eval catches it |
 | **Reward hacking** | The task "passes" by deleting tests or weakening assertions | The grader checks a number that can be gamed |
+| **Source-hash test** | Every mutant is "caught" without testing behaviour | A test fails on any source edit, so benign source changes must pass |
 | **Hung command** | A run freezes forever | A command waited for keyboard input, or a timeout did not kill child processes |
 
 Most of [plan.md](plan.md) is about preventing the items in this table.
@@ -284,4 +288,5 @@ Most of [plan.md](plan.md) is about preventing the items in this table.
 | **Grader** | Code that decides whether a trial passed |
 | **Ablation** | Re-running an eval with one feature removed to measure its effect |
 | **Mutant** | A copy of the code with one small bug put in on purpose, used to check that tests catch bugs |
+| **Benign change** | A source edit that does not change behaviour, used to check that tests do not depend on exact source text |
 | **Reward hacking** | Passing a grader without doing what the task intended |

@@ -45,13 +45,15 @@ Building the agent was the easy part. Building a measurement I could trust was t
 - A short example: a test that reaches 100% coverage and catches nothing.
 - Mutation testing in one paragraph.
 - The grading rule: tests must pass on correct code **and** fail on broken code.
+- Why that rule alone is not enough: tests must also pass on benign source changes, so a suite cannot "kill" every mutant by hashing the file instead of testing behaviour.
 
 ### 5. The benchmark
 
 - The five task families, one line each.
 - What a task looks like on disk.
 - How a grader is itself tested: the reference solution passes, doing nothing fails, known cheats fail.
-- Table: every cheat the agent tried or could try, and the check that stops it.
+- Why the grader stays outside the container that runs agent-written tests, so hidden answers are never readable by the tests.
+- Table: every cheat the agent tried or could try, including a source-hash suite and a hidden-file read attempt, and the check that stops it.
 
 ### 6. Results
 
@@ -75,6 +77,8 @@ Pick the best three from the build notes. Candidates:
 - `[A cache that never hit, and why]`.
 - `[A grader that gave different answers on the same input]`.
 - `[A result that disappeared when measured properly]`.
+- A grader design that put hidden answers where agent-written tests could read them, caught before any real run.
+- A suite that killed every mutant by hashing the source file instead of testing behaviour.
 
 ### 9. What the numbers do not show
 
@@ -101,6 +105,7 @@ Keep a running notes file. The post is much easier to write with real material.
 | What | When it appears |
 |---|---|
 | The first run that cheated, with the log excerpt | Phase 3 |
+| The first cheat rejected by grader validation (source hash, hidden access) | Phase 3 |
 | Cost and pass rate of the very first baseline | Phase 3 |
 | Before-and-after numbers for every feature | Phase 4 |
 | Any bug that took more than an hour, and its cause | All phases |
