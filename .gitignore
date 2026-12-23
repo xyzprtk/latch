@@ -3,3 +3,13 @@ agents/
 *.local
 __pycache__/
 .venv/
+.latch/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
