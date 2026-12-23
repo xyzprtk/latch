@@ -26,7 +26,7 @@ from latch.core.loop import (
     run_loop,
 )
 from latch.core.messages import AssistantMessage, ToolCall, ToolResultMessage
-from latch.core.session import SessionLog, read_events, rebuild_conversation
+from latch.core.session import SessionStore, read_events, rebuild_conversation
 from latch.models.base import (
     AttemptStarted,
     Finished,
@@ -73,7 +73,7 @@ async def _run(
     on_text: Callable[[str], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> tuple[RunResult, list[Event], ScriptedModel]:
-    log = SessionLog(tmp_path / "session.jsonl", session_id="s1")
+    log = SessionStore(tmp_path / "latch.db", session_id="s1")
     scripted = ScriptedModel(items)
     client: ModelClient = scripted
     if wrap:
@@ -96,7 +96,7 @@ async def _run(
         on_text=on_text,
         clock=clock,
     )
-    return result, read_events(log.path), scripted
+    return result, read_events(log.db_path, log.session_id), scripted
 
 
 def _types(events: list[Event]) -> list[str]:
@@ -401,7 +401,7 @@ class PartialFailingClient:
 
 @pytest.mark.asyncio
 async def test_retry_discards_partial_stream_and_logs_attempts(tmp_path: Path) -> None:
-    log = SessionLog(tmp_path / "retry.jsonl", session_id="r1")
+    log = SessionStore(tmp_path / "retry.db", session_id="r1")
     inner = PartialFailingClient()
     client = RetryingModelClient(
         inner,
@@ -419,7 +419,7 @@ async def test_retry_discards_partial_stream_and_logs_attempts(tmp_path: Path) -
         limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
         config_snapshot={},
     )
-    events = read_events(log.path)
+    events = read_events(log.db_path, log.session_id)
     assert result.final_text == "whole"
     requests = [event for event in events if isinstance(event, ModelRequestEvent)]
     assert [event.attempt for event in requests] == [1, 2]
@@ -451,7 +451,7 @@ async def test_retryable_error_without_retry_client_stops_infra_error(tmp_path: 
 
 @pytest.mark.asyncio
 async def test_usage_limit_error_is_logged_and_raised(tmp_path: Path) -> None:
-    log = SessionLog(tmp_path / "limit.jsonl", session_id="l1")
+    log = SessionStore(tmp_path / "limit.db", session_id="l1")
     client = ScriptedModel([UsageLimitError("limit reached")])
     with pytest.raises(UsageLimitError):
         await run_loop(
@@ -464,7 +464,7 @@ async def test_usage_limit_error_is_logged_and_raised(tmp_path: Path) -> None:
             limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
             config_snapshot={},
         )
-    events = read_events(log.path)
+    events = read_events(log.db_path, log.session_id)
     assert any(isinstance(event, ErrorEvent) and event.kind == "usage_limit" for event in events)
     assert isinstance(events[-1], SessionFinishedEvent)
     assert events[-1].stop_reason == "infra_error"
@@ -514,7 +514,7 @@ async def test_api_key_never_appears_in_session_log(tmp_path: Path) -> None:
         base_url="https://provider.test/inference/go/openai/v1",
         http_client=http,
     )
-    log = SessionLog(tmp_path / "key.jsonl", session_id="k1")
+    log = SessionStore(tmp_path / "key.db", session_id="k1")
     try:
         await run_loop(
             log=log,
@@ -528,4 +528,4 @@ async def test_api_key_never_appears_in_session_log(tmp_path: Path) -> None:
         )
     finally:
         await http.aclose()
-    assert secret not in log.path.read_text(encoding="utf-8")
+    assert secret not in log.db_path.read_text(encoding="utf-8", errors="ignore")

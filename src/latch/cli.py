@@ -21,7 +21,7 @@ from latch.config import (
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.core.limits import Limits
 from latch.core.loop import RunResult, run_loop
-from latch.core.session import SessionLog
+from latch.core.session import SessionStore
 from latch.models.base import ModelError, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
 from latch.tools.echo import EchoTool
@@ -35,14 +35,17 @@ def _main() -> None:
     """Latch command line."""
 
 
-def _session_path(directory: Path | None = None) -> tuple[str, Path]:
+def _database_path(directory: Path | None = None) -> tuple[str, Path]:
     session_id = uuid.uuid4().hex
     root = directory or Path.cwd()
-    return session_id, root / ".latch" / "sessions" / f"{session_id}.jsonl"
+    return session_id, root / ".latch" / "latch.db"
 
 
 def _display_result(console: Console, result: RunResult) -> None:
-    console.print(f"\nSession: {result.session_path}", soft_wrap=True)
+    console.print(
+        f"\nSession: {result.session_id}\nDatabase: {result.database_path}",
+        soft_wrap=True,
+    )
     console.print(
         f"Stop: {result.stop_reason} | Steps: {result.steps} | "
         f"Tokens: {result.input_tokens} in / {result.output_tokens} out | "
@@ -52,8 +55,8 @@ def _display_result(console: Console, result: RunResult) -> None:
 
 
 async def _run_task(task: str, settings: Settings, api_key: str) -> RunResult:
-    session_id, path = _session_path()
-    log = SessionLog(path, session_id=session_id)
+    session_id, path = _database_path()
+    log = SessionStore(path, session_id=session_id)
     client = OpenAIChatClient(
         api_key=api_key,
         base_url=settings.base_url,

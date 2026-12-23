@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -36,11 +37,17 @@ def test_cli_runs_and_writes_session_log(tmp_path: Path, monkeypatch: pytest.Mon
     )
     assert result.exit_code == 0, result.output
     assert "Hello from Latch" in result.output
-    logs = list((tmp_path / ".latch" / "sessions").glob("*.jsonl"))
-    assert len(logs) == 1
-    text = logs[0].read_text(encoding="utf-8")
+    db = tmp_path / ".latch" / "latch.db"
+    assert db.exists()
+    conn = sqlite3.connect(db)
+    payloads = [
+        row[0] for row in conn.execute("SELECT payload FROM events ORDER BY session_id, seq")
+    ]
+    conn.close()
+    text = "\n".join(payloads)
     assert "Hello from Latch" in text
     assert "test-key" not in text
+    assert b"test-key" not in db.read_bytes()
     assert FakeClient.kwargs_seen[0]["api_key"] == "test-key"
 
 
