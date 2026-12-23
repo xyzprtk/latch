@@ -1,6 +1,7 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 DEFAULT_MODEL = "deepseek-v4.1-flash"
@@ -10,7 +11,13 @@ DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_COST_USD = 0.50
 DEFAULT_MAX_TIME_S = 300.0
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
+DEFAULT_SANDBOX_IMAGE = "latch-bench/py312:dev"
+DEFAULT_SANDBOX_RUNTIME = "docker"
 API_KEY_ENV = "OPENCODE_API_KEY"
+
+
+def default_state_dir() -> Path:
+    return Path.home() / ".local" / "state" / "latch"
 
 
 class ConfigError(RuntimeError):
@@ -26,6 +33,8 @@ class Settings:
     max_time_s: float = DEFAULT_MAX_TIME_S
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     temperature: float | None = None
+    sandbox_image: str = DEFAULT_SANDBOX_IMAGE
+    sandbox_runtime: str = DEFAULT_SANDBOX_RUNTIME
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -37,6 +46,8 @@ class Settings:
             "max_time_s": self.max_time_s,
             "max_output_tokens": self.max_output_tokens,
             "temperature": self.temperature,
+            "sandbox_image": self.sandbox_image,
+            "sandbox_runtime": self.sandbox_runtime,
         }
 
 

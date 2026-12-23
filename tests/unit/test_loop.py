@@ -12,6 +12,7 @@ from latch.core.events import (
     Event,
     ModelRequestEvent,
     ModelResponseEvent,
+    PermissionDecisionEvent,
     SessionFinishedEvent,
     SessionStartedEvent,
     ToolFinishedEvent,
@@ -43,9 +44,13 @@ from latch.models.base import (
 from latch.models.openai_chat import OpenAIChatClient
 from latch.models.retry import RetryingModelClient, RetryPolicy
 from latch.models.scripted import ScriptedModel, ScriptedReply, tool_call
+from latch.permissions.policy import PermissionPolicy, PermissionRule
+from latch.sandbox.base import ExecResult, Sandbox, SandboxInfraError
+from latch.sandbox.local import LocalSandbox
 from latch.tools.base import ToolContext, ToolResult
 from latch.tools.echo import EchoInput, EchoTool
 from latch.tools.registry import ToolRegistry
+from latch.tools.shell import BashTool
 
 
 async def _no_sleep(delay: float) -> None:
@@ -63,6 +68,34 @@ class ExplodingTool:
         raise RuntimeError("boom")
 
 
+class LargeTool:
+    name = "big"
+    description = "Return a large result."
+    input_model = EchoInput
+    read_only = True
+
+    async def run(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
+        del args, ctx
+        return ToolResult(content="\n".join(f"row {n}" for n in range(1, 1001)))
+
+
+class BrokenSandbox:
+    async def exec(self, command: str, timeout_s: float) -> ExecResult:
+        del command, timeout_s
+        raise SandboxInfraError("container is gone")
+
+    async def read_file(self, path: str) -> bytes:
+        del path
+        raise SandboxInfraError("container is gone")
+
+    async def write_file(self, path: str, data: bytes) -> None:
+        del path, data
+        raise SandboxInfraError("container is gone")
+
+    async def close(self) -> None:
+        return None
+
+
 async def _run(
     tmp_path: Path,
     items: list[ScriptedReply | BaseException],
@@ -72,8 +105,11 @@ async def _run(
     wrap: bool = False,
     on_text: Callable[[str], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    sandbox: Sandbox | None = None,
+    permissions: PermissionPolicy | None = None,
 ) -> tuple[RunResult, list[Event], ScriptedModel]:
     log = SessionStore(tmp_path / "latch.db", session_id="s1")
+    active_sandbox = sandbox or LocalSandbox(tmp_path / "workspace")
     scripted = ScriptedModel(items)
     client: ModelClient = scripted
     if wrap:
@@ -89,6 +125,9 @@ async def _run(
         model="deepseek-v4.1-flash",
         client=client,
         tools=registry or ToolRegistry([EchoTool()]),
+        sandbox=active_sandbox,
+        artifacts_dir=tmp_path / "artifacts",
+        permissions=permissions,
         system_prompt=SYSTEM_PROMPT,
         limits=limits or Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
         config_snapshot={"model": "deepseek-v4.1-flash"},
@@ -415,6 +454,8 @@ async def test_retry_discards_partial_stream_and_logs_attempts(tmp_path: Path) -
         model="deepseek-v4.1-flash",
         client=client,
         tools=ToolRegistry([EchoTool()]),
+        sandbox=LocalSandbox(tmp_path / "workspace"),
+        artifacts_dir=tmp_path / "artifacts",
         system_prompt="sys",
         limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
         config_snapshot={},
@@ -460,6 +501,8 @@ async def test_usage_limit_error_is_logged_and_raised(tmp_path: Path) -> None:
             model="deepseek-v4.1-flash",
             client=client,
             tools=ToolRegistry([EchoTool()]),
+            sandbox=LocalSandbox(tmp_path / "workspace"),
+            artifacts_dir=tmp_path / "artifacts",
             system_prompt="sys",
             limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
             config_snapshot={},
@@ -522,6 +565,8 @@ async def test_api_key_never_appears_in_session_log(tmp_path: Path) -> None:
             model="deepseek-v4.1-flash",
             client=client,
             tools=ToolRegistry([EchoTool()]),
+            sandbox=LocalSandbox(tmp_path / "workspace"),
+            artifacts_dir=tmp_path / "artifacts",
             system_prompt="sys",
             limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
             config_snapshot={},
@@ -529,3 +574,108 @@ async def test_api_key_never_appears_in_session_log(tmp_path: Path) -> None:
     finally:
         await http.aclose()
     assert secret not in log.db_path.read_text(encoding="utf-8", errors="ignore")
+
+
+@pytest.mark.asyncio
+async def test_permission_deny_and_ask_rules_block_tools(tmp_path: Path) -> None:
+    denied_policy = PermissionPolicy(
+        [PermissionRule(tool="echo", outcome="deny", name="no-echo")],
+        default="allow",
+    )
+    result, events, scripted = await _run(
+        tmp_path / "deny",
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("echo", {"message": "x"})],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="ok"),
+        ],
+        permissions=denied_policy,
+    )
+    assert result.stop_reason == "completed"
+    decision = [event for event in events if isinstance(event, PermissionDecisionEvent)][0]
+    assert decision.outcome == "deny"
+    assert decision.rule == "no-echo"
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)][0]
+    assert finished.is_error is True
+    assert "Permission denied" in finished.result
+    tool_message = scripted.requests[1].messages[-1]
+    assert isinstance(tool_message, ToolResultMessage)
+    assert "Permission denied" in tool_message.content
+
+    ask_policy = PermissionPolicy(
+        [PermissionRule(tool="echo", outcome="ask")],
+        default="allow",
+    )
+    _, ask_events, _ = await _run(
+        tmp_path / "ask",
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("echo", {"message": "x"})],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="ok"),
+        ],
+        permissions=ask_policy,
+    )
+    ask_decision = [
+        event for event in ask_events if isinstance(event, PermissionDecisionEvent)
+    ][0]
+    assert ask_decision.outcome == "ask"
+    ask_finished = [event for event in ask_events if isinstance(event, ToolFinishedEvent)][0]
+    assert ask_finished.is_error is True
+    assert "no human is available" in ask_finished.result
+
+
+@pytest.mark.asyncio
+async def test_long_tool_output_is_capped_and_saved_outside_workspace(tmp_path: Path) -> None:
+    _, events, _ = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("big", {"message": "x"}, call_id="c1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="done"),
+        ],
+        registry=ToolRegistry([LargeTool()]),
+    )
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)][0]
+    assert finished.truncated is True
+    assert "800 lines omitted" in finished.result
+    assert "row 1" in finished.result
+    assert "row 1000" in finished.result
+    assert "/artifacts/tool-c1.txt" in finished.result
+    artifacts = tmp_path / "artifacts"
+    full_output = (artifacts / "tool-c1.txt").read_text(encoding="utf-8")
+    assert full_output.startswith("row 1\n")
+    assert full_output.endswith("row 1000")
+    assert not (tmp_path / "workspace" / "tool-c1.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_sandbox_failure_stops_run_as_infra_error(tmp_path: Path) -> None:
+    result, events, _ = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[
+                    tool_call("bash", {"command": "echo hi"}, call_id="c1"),
+                    tool_call("bash", {"command": "echo again"}, call_id="c2"),
+                ],
+                finish_reason="tool_calls",
+            )
+        ],
+        registry=ToolRegistry([BashTool()]),
+        sandbox=BrokenSandbox(),
+    )
+    assert result.stop_reason == "infra_error"
+    error = [event for event in events if isinstance(event, ErrorEvent)]
+    assert any(event.kind == "sandbox_error" for event in error)
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert [event.tool_call_id for event in finished] == ["c1", "c2"]
+    assert all(event.is_error for event in finished)
+    final = events[-1]
+    assert isinstance(final, SessionFinishedEvent)
+    assert final.stop_reason == "infra_error"

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -10,6 +11,7 @@ from latch.core.events import (
     ErrorEvent,
     ModelRequestEvent,
     ModelResponseEvent,
+    PermissionDecisionEvent,
     SessionFinishedEvent,
     SessionStartedEvent,
     StopReason,
@@ -45,8 +47,11 @@ from latch.models.base import (
     UsageReported,
 )
 from latch.models.pricing import calculate_cost_usd
-from latch.tools.base import ToolContext, ToolResult
+from latch.permissions.policy import PermissionPolicy
+from latch.sandbox.base import Sandbox, SandboxInfraError
+from latch.tools.base import SessionToolState, ToolContext, ToolResult
 from latch.tools.registry import ToolCallError, ToolRegistry
+from latch.tools.truncate import cap_output
 
 EMPTY_REPLY_NOTE = "Your previous reply was empty. Please continue the task."
 TRUNCATED_REPLY_NOTE = (
@@ -177,6 +182,23 @@ def _resolve_usage(
     return usage, calculate_cost_usd(model, usage)
 
 
+def _cap_tool_result(
+    tool_result: ToolResult, call_id: str, artifacts_dir: Path
+) -> ToolResult:
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", call_id).strip("._") or "tool"
+    artifact_name = f"tool-{safe_id}.txt"
+    capped = cap_output(tool_result.content, f"/artifacts/{artifact_name}")
+    if not capped.truncated:
+        return tool_result
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    (artifacts_dir / artifact_name).write_text(tool_result.content, encoding="utf-8")
+    return ToolResult(
+        content=capped.content,
+        is_error=tool_result.is_error,
+        truncated=True,
+    )
+
+
 async def run_loop(
     *,
     log: SessionStore,
@@ -184,6 +206,9 @@ async def run_loop(
     model: str,
     client: ModelClient,
     tools: ToolRegistry,
+    sandbox: Sandbox,
+    artifacts_dir: Path,
+    permissions: PermissionPolicy | None = None,
     system_prompt: str,
     limits: Limits,
     config_snapshot: dict[str, Any] | None = None,
@@ -193,6 +218,14 @@ async def run_loop(
     clock: Callable[[], float] = time.monotonic,
 ) -> RunResult:
     snapshot = dict(config_snapshot or {})
+    policy = permissions or PermissionPolicy.headless()
+    artifacts_dir = Path(artifacts_dir)
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    tool_context = ToolContext(
+        session_id=log.session_id,
+        sandbox=sandbox,
+        state=SessionToolState(),
+    )
     tool_definitions = tools.definitions()
     log.emit(
         SessionStartedEvent,
@@ -393,7 +426,8 @@ async def run_loop(
             break
 
         empty_replies = 0
-        for call in tool_calls:
+        sandbox_failed = False
+        for call_index, call in enumerate(tool_calls):
             log.emit(
                 ToolStartedEvent,
                 tool_call_id=call.id,
@@ -402,20 +436,55 @@ async def run_loop(
                 arguments=call.arguments,
             )
             tool_started_at = clock()
+            tool_result: ToolResult
             try:
                 tool, args = tools.validate(call.name, call.raw_arguments)
-                try:
-                    tool_result = await tool.run(
-                        args, ToolContext(session_id=log.session_id)
-                    )
-                except Exception as exc:
-                    tool_result = ToolResult(
-                        content=f"Tool {call.name!r} failed: {type(exc).__name__}: {exc}",
-                        is_error=True,
-                    )
             except ToolCallError as exc:
                 tool_result = ToolResult(content=str(exc), is_error=True)
+            else:
+                decision = policy.check(call.name, args.model_dump())
+                log.emit(
+                    PermissionDecisionEvent,
+                    tool_call_id=call.id,
+                    tool_name=call.name,
+                    rule=decision.rule,
+                    outcome=decision.outcome,
+                )
+                blocked: str | None = None
+                if decision.outcome == "deny":
+                    blocked = (
+                        f"Permission denied for tool {call.name!r} by rule {decision.rule}."
+                    )
+                elif decision.outcome == "ask" and not policy.interactive:
+                    blocked = (
+                        f"Permission required for tool {call.name!r}, "
+                        "but no human is available."
+                    )
+                if blocked is not None:
+                    tool_result = ToolResult(content=blocked, is_error=True)
+                else:
+                    try:
+                        tool_result = await tool.run(args, tool_context)
+                    except SandboxInfraError as exc:
+                        log.emit(
+                            ErrorEvent,
+                            kind="sandbox_error",
+                            message=str(exc),
+                            retried=False,
+                        )
+                        stop_reason = "infra_error"
+                        sandbox_failed = True
+                        tool_result = ToolResult(
+                            content=f"Sandbox infrastructure error: {exc}",
+                            is_error=True,
+                        )
+                    except Exception as exc:
+                        tool_result = ToolResult(
+                            content=f"Tool {call.name!r} failed: {type(exc).__name__}: {exc}",
+                            is_error=True,
+                        )
 
+            tool_result = _cap_tool_result(tool_result, call.id, artifacts_dir)
             duration_ms = int(max(0.0, (clock() - tool_started_at) * 1000))
             log.emit(
                 ToolFinishedEvent,
@@ -434,6 +503,29 @@ async def run_loop(
                     truncated=tool_result.truncated,
                 )
             )
+            if sandbox_failed:
+                for remaining in tool_calls[call_index + 1 :]:
+                    result_text = "Interrupted: sandbox stopped before this tool ran."
+                    log.emit(
+                        ToolFinishedEvent,
+                        tool_call_id=remaining.id,
+                        name=remaining.name,
+                        result=result_text,
+                        duration_ms=0,
+                        is_error=True,
+                        truncated=False,
+                    )
+                    messages.append(
+                        ToolResultMessage(
+                            tool_call_id=remaining.id,
+                            content=result_text,
+                            is_error=True,
+                            truncated=False,
+                        )
+                    )
+                break
+        if sandbox_failed:
+            break
 
     duration_ms = int(max(0.0, (clock() - started_at) * 1000))
     log.emit(
