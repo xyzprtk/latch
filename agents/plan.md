@@ -16,7 +16,7 @@ How we work in every phase:
 | Phase | Name | Outcome | Status |
 |---|---|---|---|
 | 1 | Foundations | A loop that talks to a real model and records everything | Done |
-| 2 | Tools and sandbox | An agent that can safely work on a repository | Not started |
+| 2 | Tools and sandbox | An agent that can safely work on a repository | Done |
 | 3 | Evals | A benchmark that produces a trustworthy score | Not started |
 | 4 | Context and reliability | Long runs that stay cheap and recover from failure | Not started |
 | 5 | Observability and interface | Runs you can inspect and a tool you can use by hand | Not started |
@@ -26,7 +26,7 @@ How we work in every phase:
 
 ## Tracked decisions
 
-- [ ] Switch the session store from JSON Lines to local SQLite (chosen for the local single-user version; Phase 1 still uses JSON Lines). See `architecture.md` section 11.
+- [x] Switch the session store from JSON Lines to local SQLite: `events` table, `schema_migrations`, and repair now live in `latch.db`. See `architecture.md` sections 5.7 and 11.
 - [ ] Revisit self-hosted or hosted deployment only after the harness features and benchmark are complete, performance is good, and shared or online use is actually needed. No deployment work is planned in Phases 1 to 6.
 
 ---
@@ -95,17 +95,17 @@ How we work in every phase:
 
 ### Work
 
-- [ ] Tool interface, registry, and schema generation from Pydantic models; filesystem tools call only the sandbox interface
-- [ ] Output truncation, with full output in a session artifact directory outside `/workspace`
-- [ ] `read_file`, `write_file`, `edit_file`
-- [ ] `list_files`, `grep`
-- [ ] Sandbox interface, hardened container implementation, local implementation for unit tests only
-- [ ] Session workspace copy, persistent across container restarts, with diff and explicit apply back
-- [ ] `bash`
-- [ ] `run_tests` and `coverage_report` (branch coverage)
-- [ ] Permission policy (allow and deny; interactive asking comes in Phase 5)
-- [ ] First system prompt
-- [ ] Container image for task environments
+- [x] Tool interface, registry, and schema generation from Pydantic models; filesystem tools call only the sandbox interface
+- [x] Output truncation, with full output in a session artifact directory outside `/workspace`
+- [x] `read_file`, `write_file`, `edit_file`
+- [x] `list_files`, `grep`
+- [x] Sandbox interface, hardened container implementation, local implementation for unit tests only
+- [x] Session workspace copy, persistent across container restarts, with diff and explicit apply back
+- [x] `bash`
+- [x] `run_tests` and `coverage_report` (branch coverage)
+- [x] Permission policy (allow and deny; interactive asking comes in Phase 5)
+- [x] First system prompt
+- [x] Container image for task environments (`bench/images/py312.Dockerfile`)
 
 ### Edge cases: files
 

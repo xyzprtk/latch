@@ -87,10 +87,12 @@ latch/
 │   ├── config.py              # settings, loaded from file + environment
 │   ├── core/
 │   │   ├── messages.py        # Latch's own message types
-│   │   ├── events.py          # event types written to the session log
+│   │   ├── events.py          # event types written to the session store
 │   │   ├── loop.py            # the agent loop
 │   │   ├── limits.py          # step, cost, and time budgets
-│   │   └── session.py         # append-only log: write, read, resume
+│   │   ├── migrations.py      # SQLite schema migrations
+│   │   ├── sqlite_connection.py
+│   │   └── session.py         # SQLite event store: write, read, repair
 │   ├── models/
 │   │   ├── base.py            # ModelClient interface
 │   │   ├── openai_chat.py     # adapter for the chat completions format
@@ -109,9 +111,10 @@ latch/
 │   │   ├── shell.py           # bash
 │   │   └── testing.py         # run_tests, coverage_report
 │   ├── sandbox/
-│   │   ├── base.py            # Sandbox interface
+│   │   ├── base.py            # Sandbox interface and path safety
 │   │   ├── container.py       # Docker or Podman
-│   │   └── local.py           # no isolation; for unit tests only
+│   │   ├── local.py           # no isolation; for unit tests only
+│   │   └── workspace.py       # session copy, diff, explicit apply
 │   ├── context/
 │   │   ├── prompt.py          # system prompt assembly
 │   │   ├── tokens.py          # token estimates
@@ -278,38 +281,37 @@ One long-lived container at a time per session, with these settings:
 
 | Setting | Value | Reason |
 |---|---|---|
-| Workspace | The session workspace directory on the host, mounted at `/workspace` | Agent edits never touch the original directory |
-| Root filesystem | Read-only, with writable `/workspace` and a small tmpfs `/tmp` | Commands cannot change the image or leave state outside the workspace |
-| Privileges | Non-root host user, all capabilities dropped, `no-new-privileges`, no Docker socket or host devices | A command cannot escape through the daemon or gain privileges |
-| Network | Off | Nothing to leak data to; no downloads mid-run |
-| User | The host user's id, not root | Files stay editable on the host |
-| Limits | Memory, CPU, and process-count caps | A runaway test cannot freeze the machine |
-| Image | Pinned by digest, dependencies pre-installed | Same environment on every run |
+| Workspace | Session directory under `~/.local/state/latch/sessions/<id>/workspace`, mounted at `/workspace` | Agent edits never touch the original directory |
+| Root filesystem | Read-only, with writable `/workspace` and a 64 MB tmpfs `/tmp` | Commands cannot change the image or leave state outside the workspace |
+| Privileges | Host uid and gid, all capabilities dropped, `no-new-privileges`, no Docker socket or host devices | A command cannot escape through the daemon or gain privileges |
+| Network | Off (`--network none`) | Nothing to leak data to; no downloads mid-run |
+| User | The host user's uid and gid, not root | Files stay editable on the host and in the workspace |
+| Limits | 1 GB memory, 2 CPUs, 256 processes | A runaway test cannot freeze the machine |
+| Image | `latch-bench/py312:dev` built from `bench/images/py312.Dockerfile`; task images pin by digest later | Same environment on every run |
+| Artifacts | Session `artifacts/` directory mounted read-only at `/artifacts` | Full tool output is readable but cannot be changed by the agent |
 | Secrets | None passed in | The API key stays in the harness process |
 
-**Session workspace.** A session never edits the original directory. At start, Latch creates a host directory next to the session log, copies the input directory (or the task workspace) into it, and mounts that copy at `/workspace`. The workspace directory persists when the container stops, so a crashed or resumed session mounts it again in a new container. Interactive and headless runs show a diff and a saved patch when they finish; changes are applied to the original only on an explicit request (`latch run --apply`, or confirmation in `latch chat`). A session workspace is removed when its session record is pruned, not before. Eval trials keep their workspace alongside the trial record until the results are pruned.
+**Session workspace.** A session never edits the original directory. The local app stores state under `~/.local/state/latch` by default (`--state-dir` overrides it): the SQLite database is `latch.db`, and each session has `sessions/<id>/workspace`, `sessions/<id>/artifacts`, `manifest.json`, and `patch.diff`. At start, Latch copies the input repository into the session workspace, skipping `.git`, virtual environments, caches, and `.latch`. The workspace persists when the container stops, so a crashed or resumed session mounts it again in a new container. Runs write a unified diff and a saved patch when they finish; changes are applied to the original only on an explicit request (`latch run --apply`, or confirmation in `latch chat`). Apply refuses if the original directory changed since the copy was made.
 
-The harness process runs on the host. Only the agent's commands and file access go through the sandbox. The container tool (`docker` or `podman`) is a setting; both use the same commands.
+The harness process runs on the host. Only the agent's commands and file access go through the sandbox. The container tool (`docker` or `podman`) is a setting; both use the same commands. Mounts use the `:z` label so Fedora SELinux allows container access. Commands run under a timeout inside the container that kills the whole process group.
 
 `local.py` implements the interface with no isolation and is only constructed by unit tests. CLI commands and the eval runner refuse it, so a real session cannot run commands on the host.
 
 ### 5.5 Permissions
 
-A policy is an ordered list of rules. Each rule matches a tool and optionally a pattern on its arguments, and gives `allow`, `deny`, or `ask`.
+A policy is an ordered list of rules. Each rule matches a tool name (or `*`) and optionally a regular expression over its arguments, and gives `allow`, `deny`, or `ask`. The first matching rule wins; otherwise the default applies. Every tool call after validation records a `permission_decision` event. Denied or blocked calls return an error result so the model can try something else.
 
 | Mode | Behaviour |
 |---|---|
 | Eval (headless) | Everything inside the sandbox is allowed. `ask` is treated as `deny` because nobody is there |
-| Interactive | Read-only tools allowed; edits and commands ask once per pattern |
-
-A denied call is returned to the model as an error result so it can try something else.
+| Interactive (Phase 5) | Read-only tools allowed; edits and commands ask once per pattern |
 
 ### 5.6 Context manager
 
 Builds the message list for each request from the event log.
 
 - **System prompt:** assembled once per session and never changed afterwards, so the cache stays valid. It contains no timestamps or other changing values.
-- **Tool result cap:** applied when the result is produced. The full output is saved in the session artifact directory outside `/workspace`, exposed read-only inside the container, and the model is told the path. Harness artifacts never enter the graded workspace or test discovery.
+- **Tool result cap:** applied when the result is produced. Output over 8,000 characters or 200 lines is shortened to its first and last parts with a count of what was dropped. The full output is saved in the session artifact directory (mounted read-only at `/artifacts`), the model is told that path, and the result is marked truncated. Harness artifacts never enter the graded workspace or test discovery.
 - **Clearing:** when the estimated size passes a threshold, the oldest tool results are replaced with a one-line placeholder.
 - **Compaction:** if clearing is not enough, the older part of the conversation is replaced by a model-written summary. The original task and the most recent turns are always kept in full.
 
@@ -319,9 +321,11 @@ Token counts come from the usage numbers in each provider reply. Between replies
 
 ### 5.7 Session log
 
-One JSON Lines file per session: one event per line, only ever appended. Each line is flushed as it is written.
+One local SQLite database stores all sessions: `latch.db` under the state directory (`~/.local/state/latch` by default). It runs in WAL mode with a busy timeout so a reader and one writer can work together.
 
-- **Resume:** read the events, rebuild the conversation, repair any tool call that has no result, continue.
+- `events` table: `session_id`, `seq` (positive integer), `timestamp`, `schema_version`, `event_type`, and `payload` (the full event JSON). `(session_id, seq)` is the primary key.
+- `schema_migrations` table: applied migration version, description, and time. Simple ordered migrations run at startup. Phase 1 schema version 1 created `events`.
+- **Resume:** read events for a session in sequence order, rebuild the conversation, repair any tool call that has no result, continue.
 - **Replay:** re-run the loop against the recorded model replies to reproduce a run exactly.
 
 ### 5.8 Telemetry
@@ -332,7 +336,7 @@ Events are converted to OpenTelemetry spans using the standard GenAI attribute n
 
 | Command | Purpose |
 |---|---|
-| `latch run "<task>"` | One headless run in a session copy of a directory; `--apply` copies the result back |
+| `latch run "<task>"` | One headless run in a session copy of a directory; `--path` picks the source, `--state-dir` picks local state, `--image` and `--runtime` pick the sandbox, `--apply` copies the result back |
 | `latch chat` | Interactive session in a session copy; shows a diff and asks before applying |
 | `latch resume <session>` | Continue a stopped session |
 | `latch trace <session>` | Print a timeline with cost and timing |
@@ -501,7 +505,7 @@ Latch's own test suite is scored with mutation testing, since a project about te
 | Schemas and settings | Pydantic v2 |
 | Command line | Typer, Rich for output |
 | Sandbox | Docker or Podman, driven through the command-line tool |
-| Storage | JSON Lines files |
+| Storage | SQLite local database |
 | Tracing | OpenTelemetry |
 | Tests | pytest, coverage.py, Hypothesis |
 | Lint and types | Ruff, mypy in strict mode |
@@ -515,7 +519,7 @@ Latch's own test suite is scored with mutation testing, since a project about te
 | `httpx` and our own stream parser | The OpenAI SDK | Shows exactly what is on the wire; about 80 lines; one less layer when a provider behaves unusually |
 | Our own message types | Using the provider's format everywhere | A second provider becomes one new file |
 | Event log as the only stored state | A separate conversation store | One source of truth serves resume, replay, tracing, and evals |
-| JSON Lines files | SQLite | Readable with any text tool, append-safe, and the data volume is small |
+| SQLite events table with JSON payload | JSON Lines files or many normalized tables | Local single-user storage with transactions, indexed queries, and simple migrations while keeping one append-only event log as the source of truth |
 | `asyncio` | Threads or plain synchronous code | Timeouts and cancellation are built in, and parallel trials are cheap |
 | Container command-line tool | The Docker Python library | Works with Docker and Podman unchanged |
 | Fixed, prepared mutants | Generating mutants while grading | Same result every time, and mutants can be reviewed before use |
@@ -561,8 +565,7 @@ Recorded 2026-12-23.
 
 - Latch stays a **local, single-user application** for now. The priority is finishing the planned harness features, the benchmark, and performance and cost results.
 - No web server, accounts, job queue, hosted API, or deployment work in Phases 1 to 6.
-- Runs use local Docker or Podman on the user's machine, and data stays under `.latch/` on that machine.
-- **Storage direction:** local SQLite is the chosen database for this single-user version. The Phase 1 session store still writes JSON Lines files; switching it to SQLite is a pending change before the store is relied on further.
-- Postgres is deferred until a self-hosted team version or hosted version is actually needed.
+- Runs use local Docker or Podman on the user's machine, and data stays under `~/.local/state/latch` (`--state-dir` overrides it) on that machine.
+- **Storage direction:** local SQLite is the database for this single-user version. The session store uses `latch.db` with ordered schema migrations; Postgres is deferred until a self-hosted team version or hosted version is actually needed.
 - Revisit deployment only after the harness is complete and performance is good, and only if there is a real need for shared or online use. A self-hosted version would add a web app, API, worker, Postgres, a job queue, and container or microVM sandboxes. A hosted version would add separate sandbox hosts, object storage, authentication, quotas, and monitoring.
 - Keep the storage, model, and sandbox layers behind interfaces so a later self-hosted or hosted version does not require rewriting the agent loop.
