@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from latch.context.prompt import SYSTEM_PROMPT
 from latch.models.base import UsageLimitError
 from latch_bench.fingerprint import Fingerprint
 from latch_bench.runner import (
@@ -81,6 +82,41 @@ def test_stop_reason_mapping() -> None:
     assert map_stop_reason("max_time") == "timeout"
     assert map_stop_reason("doom_loop") == "doom_loop"
     assert map_stop_reason("completed") == "completed"
+
+
+def test_baseline_configurations_wire_prompts_and_tools(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    full = EvalRunner(
+        [task],
+        RunnerConfig(configuration="full"),
+        results_path=tmp_path / "full.jsonl",
+        state_dir=tmp_path / "state",
+    )
+    assert full._system_prompt() == SYSTEM_PROMPT
+    assert {tool.name for tool in full._tools()} >= {
+        "read_file",
+        "write_file",
+        "edit_file",
+        "bash",
+        "run_tests",
+        "coverage_report",
+    }
+    minimal = EvalRunner(
+        [task],
+        RunnerConfig(configuration="minimal"),
+        results_path=tmp_path / "minimal.jsonl",
+        state_dir=tmp_path / "state",
+    )
+    assert [tool.name for tool in minimal._tools()] == ["bash"]
+    assert "bash" in minimal._system_prompt()
+    noop = EvalRunner(
+        [task],
+        RunnerConfig(configuration="noop"),
+        results_path=tmp_path / "noop.jsonl",
+        state_dir=tmp_path / "state",
+    )
+    assert noop._tools() == []
+    assert "No-op" in noop._system_prompt()
 
 
 def test_plans_skip_completed_and_retry_infra_error(tmp_path: Path) -> None:
