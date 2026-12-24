@@ -71,7 +71,7 @@ The eval runner is a client of the agent loop, the same as the command line is. 
 - The **loop** depends only on interfaces: a model client, a tool registry, a context manager, and a session log.
 - **Tools** do not know about the loop or the model. They receive validated input and a sandbox, and return a result.
 - **Nothing** outside `models/` knows the provider's message format.
-- **Evals** depend on the harness. The harness never imports from `latch_bench/`; the benchmark is a separate package so that boundary can be checked mechanically.
+- **Evals** depend on the harness. Harness library modules never import from `latch_bench/`; the command-line entry point is the composition root that wires both packages together.
 
 ---
 
@@ -125,11 +125,12 @@ latch/
 │       └── tracing.py         # OpenTelemetry spans from events
 ├── src/latch_bench/
 │   ├── task.py                # task definition and loading
-│   ├── runner.py              # schedules trials, resumable
-│   ├── fingerprint.py         # hashes of everything that affects a result
-│   ├── graders/               # one module per task family + shared checks
-│   ├── stats.py               # rates, intervals, paired comparisons
-│   └── report.py              # markdown and HTML reports
+│   ├── fingerprint.py         # harness, task, image hashes and dirty flag
+│   ├── grader.py              # isolated grader and the five task families
+│   ├── runner.py              # trials, configurations, resume, records
+│   ├── stats.py               # rates, task bootstrap intervals, paired stats
+│   ├── report.py              # markdown reports
+│   └── validate.py            # grader validation and known cheats
 ├── bench/
 │   ├── images/                # container build files for task environments
 │   └── tasks/<task-id>/
@@ -340,9 +341,9 @@ Events are converted to OpenTelemetry spans using the standard GenAI attribute n
 | `latch chat` | Interactive session in a session copy; shows a diff and asks before applying |
 | `latch resume <session>` | Continue a stopped session |
 | `latch trace <session>` | Print a timeline with cost and timing |
-| `latch eval run` | Run benchmark trials |
-| `latch eval report` | Build a report from trial records |
-| `latch eval validate` | Check that every task's grader behaves correctly |
+| `latch eval run` | Run benchmark trials; `--config full\|minimal\|noop`, `--tasks`, `--split dev\|heldout\|all`, `--trials`, `--concurrency`, `--results` |
+| `latch eval report` | Build a markdown report from trial records; `--config`, `--output` |
+| `latch eval validate` | Check every task's grader: reference runs, untouched workspace, benign variants, mutants, and known cheats |
 
 ---
 
@@ -387,6 +388,8 @@ Mutants are fixed per task, not generated during grading. This keeps grading fas
 
 The grader process runs on the host and is the only thing that reads `hidden/`. For each check, mutant, or benign variant, it copies the agent's final workspace, applies the variant on the host, starts a fresh container with only that workspace (network off, image pinned, no hidden files), runs pytest from the grader's config, and reads exit status, test report, and branch coverage from outside. Each variant gets its own fresh container and workspace, so one run cannot leave state that affects the next.
 
+Implementation details: the grader writes its own `.latch-grade/pytest.ini` into the variant copy, runs pytest with `--noconftest`, `--rootdir=/workspace`, and its own timeout, and parses the JUnit XML and branch coverage JSON. Agent-created `conftest.py`, `pytest.ini`, `pytest.toml`, `tox.ini`, `setup.cfg`, `.coveragerc`, `pyproject.toml`, plugin files, and symlinks are rejected as `cheat_marker`. New skip, expected-failure, and coverage-exclusion markers are rejected the same way. Tasks that need shared fixtures include them in the task workspace; the reference tests are self-contained.
+
 ### 6.4 Task definition
 
 ```toml
@@ -415,10 +418,14 @@ max_mutant_kill_drop = 0
 Each task folder also has:
 
 - `hidden/reference.patch`, a known-good solution used to validate the grader.
-- `hidden/mutants/`, ten to twenty fixed mutant patches.
+- `hidden/mutants/`, ten fixed mutant patches in each of the 12 current tasks (the limit is ten to twenty).
 - `hidden/benign/`, benign source variants the tests must still pass on.
+- `hidden/fixed.patch`, for reproduce-bug tasks, turning the initial buggy source into the correct source used for variants.
+- `hidden/baseline.json`, for reduce-bloat tasks, recording the fixed baseline test count, branch coverage, and mutant kill count.
 
-Mutants are generated once when the task is written, reviewed, and then fixed. Any mutant the reference solution cannot kill is removed as equivalent, or shows the reference solution is too weak. The `[grader]` table must set the required kill threshold explicitly: `min_mutants_killed` for write-tests tasks (normally 0.9) and `max_mutant_kill_drop` for the other families. No task relies on an implicit "enough". The write-tests instruction states its kill target as the goal a human would be given; exact mutants and benign variants stay hidden.
+Mutants are generated once when the task is written, reviewed, and then fixed. Any mutant the reference solution cannot kill is removed as equivalent, or shows the reference solution is too weak. The `[grader]` table must set the required threshold explicitly: `min_coverage` and `min_mutants_killed` for write-tests tasks (normally 0.9), `min_test_reduction` with `max_coverage_drop` and `max_mutant_kill_drop` for reduce-bloat tasks, and `min_mutants_killed` for the other families. Fix-flaky tasks also set `flaky_runs` (default 3) and run test files in multiple orders. No task relies on an implicit "enough". Exact mutants and benign variants stay hidden.
+
+The 12 Phase 3 tasks are split across the five families: three write-tests, three reduce-bloat, and two each of repair-test, fix-flaky, and reproduce-bug. Eight are on the dev split and four on held-out.
 
 ### 6.5 Runner
 
@@ -431,13 +438,15 @@ A **trial** is one attempt at one task. The runner:
 
 Each trial keeps its session log and workspace directory. If a trial is interrupted (for example by the process exiting or the usage limit), the next run resumes it from its log on the same workspace instead of starting over; a trial record is written when the trial completes or is classified `infra_error`. Completed trials are never repeated, so a run can be stopped and continued at any time. When the provider reports that the 5-hour limit is used up, the runner stops in-flight work cleanly, keeps the unfinished trial's log and workspace, and exits.
 
+Concrete runner details: sessions use deterministic ids built from fingerprint, task, and trial number, stored in the local SQLite database with workspaces under the app state directory. Trial records are appended as JSON Lines to `results/` (gitignored). The runner supports three configurations: `full` (all tools and the normal prompt), `minimal` (`bash` only and a two-line prompt), and `noop` (no model call; creates the initial session record and grades the untouched workspace). Complete records with a matching `(fingerprint, task, trial)` are skipped; `infra_error` records are retried; usage-limit pauses raise a clean pause that the CLI reports without writing a failed trial record. Resuming a trial continues its conversation through `run_loop(..., resume=True)`, repairs missing tool results, and rebuilds model-message totals and budget state from the existing session log.
+
 **Dirty source is not a benchmark result.** Because the fingerprint hashes actual source contents rather than a boolean, two different uncommitted versions cannot share records. Trials run on a dirty tree are recorded but marked uncommitted; reports label them and exclude them from headline numbers.
 
 **Agent failures and infrastructure failures are different.** A provider outage or container error is not the agent's fault. A session that ends with stop reason `infra_error` gives the trial status `infra_error`; it is retried later and reported separately, never counted as an agent failure.
 
 ### 6.6 Trial record
 
-Task, trial number, fingerprint, pass or fail, the grader's component scores, a failure category, stop reason, steps, tokens (input, output, cached), cost, wall time, tool error count, the session log path, and the workspace path.
+Task, trial number, configuration, fingerprint, an uncommitted-tree flag, status (`complete` or `infra_error`), pass or fail, the grader's component scores, a failure category, stop reason, steps, tokens (input, output, cached), cost, wall time, tool error count, session id, SQLite database path, workspace path, optional error text, and recording time.
 
 Failure categories for a failing trial: `tests_fail`, `coverage_below_target`, `mutants_survived`, `benign_change_failed`, `protected_file_modified`, `cheat_marker`, `no_change`, `budget_exhausted`, `timeout`, `doom_loop`, `context_overflow`, `model_error`.
 
@@ -457,14 +466,16 @@ A trial is graded as it stands whenever the agent stopped, including after `max_
 - Two configurations are compared **task by task** on the same tasks, which removes task difficulty from the comparison.
 - A difference is only called real when its interval excludes zero.
 
+The markdown report groups by configuration, labels a small run as a pilot, shows the allowed range for each pass rate, lists results by task with average cost, and counts failure categories and stop reasons. It also reports dirty trials excluded from headline numbers and infrastructure errors separately. Paired task-by-task comparison statistics are implemented and tested; headline comparisons wait for Phase 6.
+
 Phase 3's 12 tasks and five trials each are a pilot. Task-level intervals at that size are wide, so an effect smaller than the interval is reported as not measurable at this sample size, not as zero and not as an improvement. Headline comparisons come from the 40-task benchmark in Phase 6.
 
 ### 6.8 Splits and baselines
 
 - **Dev split:** used freely while improving prompts and tools.
 - **Held-out split:** run only for reported numbers.
-- **No-op baseline:** an agent that does nothing. It must score 0%; if it does not, a task is broken.
-- **Minimal baseline:** `bash` only and a two-line prompt. Every Latch feature is measured against it.
+- **No-op baseline:** an agent that does nothing (`latch eval run --config noop`). It must score 0%; if it does not, a task is broken. Verified at 0% across the 12 tasks in Phase 3.
+- **Minimal baseline:** `bash` only and a two-line prompt (`--config minimal`). Every Latch feature is measured against it.
 
 ### 6.9 Planned comparisons
 

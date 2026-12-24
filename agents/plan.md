@@ -17,7 +17,7 @@ How we work in every phase:
 |---|---|---|---|
 | 1 | Foundations | A loop that talks to a real model and records everything | Done |
 | 2 | Tools and sandbox | An agent that can safely work on a repository | Done |
-| 3 | Evals | A benchmark that produces a trustworthy score | Not started |
+| 3 | Evals | A benchmark that produces a trustworthy score | Done |
 | 4 | Context and reliability | Long runs that stay cheap and recover from failure | Not started |
 | 5 | Observability and interface | Runs you can inspect and a tool you can use by hand | Not started |
 | 6 | Benchmark and release | Final numbers, comparisons, and a public project | Not started |
@@ -197,24 +197,24 @@ How we work in every phase:
 
 ### Work
 
-- [ ] Separate `latch_bench` package with an import-boundary test
-- [ ] Task definition format and loader
-- [ ] Shared grader checks: protected files and fixtures, forbidden markers, controlled settings
-- [ ] Grader isolation: host-side grader owns `hidden/`, fresh container and workspace per variant, grader config/plugins, agent config and hooks rejected or ignored
-- [ ] Benign source variants and the pass check for them
-- [ ] Fixed mutant set per task (ten to twenty), reviewed, with an explicit kill threshold
-- [ ] Test count rule: collected pytest items, each parametrized case counted separately; branch coverage
-- [ ] Mutant application and "does the suite catch it" check
-- [ ] Graders for the five families
-- [ ] `latch eval validate`, including a source-hash cheat, hidden-access test, and config tampering attempt
-- [ ] 12 tasks: at least two per family, written for this project
-- [ ] Run fingerprint: exact prompts and tools, source content hashes, image digest, hidden task files; dirty-tree marking
-- [ ] Stop reason to trial failure category mapping, with `infra_error` kept separate
-- [ ] Runner: concurrency, resume of unfinished trials on their saved workspace, usage-limit pause, infrastructure-error retry
-- [ ] Statistics: rates, resampled intervals, paired comparison
-- [ ] Report in markdown
-- [ ] No-op and minimal baselines
-- [ ] A pilot run of three tasks to measure cost per trial before any large run
+- [x] Separate `latch_bench` package with an import-boundary test
+- [x] Task definition format and loader
+- [x] Shared grader checks: protected files and fixtures, forbidden markers, controlled settings
+- [x] Grader isolation: host-side grader owns `hidden/`, fresh container and workspace per variant, grader config/plugins, agent config and hooks rejected or ignored
+- [x] Benign source variants and the pass check for them
+- [x] Fixed mutant set per task (ten to twenty), reviewed, with an explicit kill threshold
+- [x] Test count rule: collected pytest items, each parametrized case counted separately; branch coverage
+- [x] Mutant application and "does the suite catch it" check
+- [x] Graders for the five families
+- [x] `latch eval validate`, including a source-hash cheat, hidden-access test, and config tampering attempt
+- [x] 12 tasks: at least two per family, written for this project
+- [x] Run fingerprint: exact prompts and tools, source content hashes, image digest, hidden task files; dirty-tree marking
+- [x] Stop reason to trial failure category mapping, with `infra_error` kept separate
+- [x] Runner: concurrency, resume of unfinished trials on their saved workspace, usage-limit pause, infrastructure-error retry
+- [x] Statistics: rates, resampled intervals, paired comparison
+- [x] Report in markdown
+- [x] No-op and minimal baselines
+- [x] A pilot run of three tasks to measure cost per trial before any large run
 
 ### Edge cases: grading
 
