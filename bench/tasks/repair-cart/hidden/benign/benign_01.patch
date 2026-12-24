@@ -1,0 +1,7 @@
+--- a/cart.py
++++ b/cart.py
+@@ -1,3 +1,4 @@
++# benign change: comment only
+ def subtotal(prices):
+     total = 0
+     for price in prices:

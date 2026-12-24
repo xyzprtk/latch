@@ -1,0 +1,11 @@
+--- a/parser.py
++++ b/parser.py
+@@ -5,7 +5,7 @@
+     key = key.strip()
+     if not key:
+         raise ValueError("empty key")
+-    return key, value.strip()
++    return key, value
+ 
+ 
+ def parse_flags(text):

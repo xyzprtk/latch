@@ -1,0 +1,11 @@
+--- a/tests/test_cart.py
++++ b/tests/test_cart.py
+@@ -12,7 +12,7 @@
+ 
+ 
+ def test_discount_values_boundaries_and_rounding():
+-    assert discount(100, 10) == 95
++    assert discount(100, 10) == 90
+     assert discount(19.99, 10) == 17.99
+     assert discount(50, 0) == 50
+     assert discount(50, 100) == 0

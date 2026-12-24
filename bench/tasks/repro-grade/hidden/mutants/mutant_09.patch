@@ -1,0 +1,8 @@
+--- a/grade.py
++++ b/grade.py
+@@ -19,4 +19,4 @@
+ 
+ 
+ def is_passing(score):
+-    return letter_grade(score) != "F"
++    return letter_grade(score) == "F"

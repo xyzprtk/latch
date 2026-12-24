@@ -1,0 +1,9 @@
+--- a/parser.py
++++ b/parser.py
+@@ -1,5 +1,5 @@
+ def parse_pair(text):
+-    if "=" not in text:
++    if "=" in text:
+         raise ValueError("missing '='")
+     key, value = text.split("=", 1)
+     key = key.strip()

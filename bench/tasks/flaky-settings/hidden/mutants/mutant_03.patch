@@ -1,0 +1,11 @@
+--- a/settings.py
++++ b/settings.py
+@@ -4,7 +4,7 @@
+ def retry_count(override=None):
+     if override is None:
+         return DEFAULT_RETRIES
+-    if override < 0:
++    if override <= 0:
+         raise ValueError("retries cannot be negative")
+     return override
+ 

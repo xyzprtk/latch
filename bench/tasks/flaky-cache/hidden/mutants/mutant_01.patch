@@ -1,0 +1,11 @@
+--- a/cache.py
++++ b/cache.py
+@@ -2,7 +2,7 @@
+ 
+ 
+ def effective_ttl(ttl=None):
+-    if ttl is None:
++    if ttl is not None:
+         return DEFAULT_TTL
+     if ttl < 0:
+         raise ValueError("ttl cannot be negative")

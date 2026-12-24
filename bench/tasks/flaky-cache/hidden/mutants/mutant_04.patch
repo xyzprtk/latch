@@ -1,0 +1,11 @@
+--- a/cache.py
++++ b/cache.py
+@@ -5,7 +5,7 @@
+     if ttl is None:
+         return DEFAULT_TTL
+     if ttl < 0:
+-        raise ValueError("ttl cannot be negative")
++        return 0
+     return ttl
+ 
+ 

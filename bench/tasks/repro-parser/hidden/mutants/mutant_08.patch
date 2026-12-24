@@ -1,0 +1,11 @@
+--- a/parser.py
++++ b/parser.py
+@@ -14,7 +14,7 @@
+         part = part.strip()
+         if part:
+             flags.add(part.lower())
+-    return flags
++    return list(flags)
+ 
+ 
+ def join_flags(flags):

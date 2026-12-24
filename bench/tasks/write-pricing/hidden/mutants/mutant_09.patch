@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -12,7 +12,7 @@
+     if quantity >= 100:
+         factor = 0.8
+     elif quantity >= 50:
+-        factor = 0.9
++        factor = 0.95
+     else:
+         factor = 1.0
+     return round(quantity * unit_price * factor, 2)

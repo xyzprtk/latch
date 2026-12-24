@@ -1,0 +1,11 @@
+--- a/textutil.py
++++ b/textutil.py
+@@ -5,7 +5,7 @@
+ def truncate(text, limit):
+     if limit < 0:
+         raise ValueError("limit cannot be negative")
+-    if len(text) <= limit:
++    if len(text) < limit:
+         return text
+     if limit <= 3:
+         return text[:limit]

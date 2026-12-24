@@ -1,0 +1,11 @@
+--- a/cart.py
++++ b/cart.py
+@@ -8,7 +8,7 @@
+ 
+ 
+ def discount(total, percent):
+-    if percent < 0 or percent > 100:
++    if percent < 0 and percent > 100:
+         raise ValueError("percent must be between 0 and 100")
+     return round(total * (100 - percent) / 100, 2)
+ 

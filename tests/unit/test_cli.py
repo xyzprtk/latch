@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -172,3 +173,45 @@ def test_cli_sandbox_start_error_is_clear(
     result = _invoke(tmp_path, source, [])
     assert result.exit_code == 1
     assert "docker is not running" in result.output
+
+
+def test_cli_eval_report_prints_and_writes_markdown(tmp_path: Path) -> None:
+    from latch_bench.runner import TrialRecord
+
+    record = TrialRecord(
+        task_id="demo-task",
+        family="write_tests",
+        split="dev",
+        trial=1,
+        configuration="full",
+        fingerprint="fp",
+        uncommitted=False,
+        status="complete",
+        passed=True,
+        component_scores={},
+        failure_category=None,
+        stop_reason="completed",
+        recorded_at=datetime.now(UTC),
+    )
+    results = tmp_path / "trials.jsonl"
+    results.write_text(record.model_dump_json() + "\n", encoding="utf-8")
+    output = tmp_path / "report.md"
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "eval",
+            "report",
+            "--results",
+            str(results),
+            "--config",
+            "full",
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Latch benchmark report" in result.output
+    assert "demo-task" in result.output
+    assert output.exists()
+    assert "Pass rate:" in output.read_text(encoding="utf-8")

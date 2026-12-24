@@ -1,0 +1,613 @@
+import asyncio
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from latch.config import (
+    DEFAULT_BASE_URL,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_MODEL,
+    DEFAULT_USAGE_URL,
+    default_state_dir,
+    read_api_key,
+)
+from latch.context.prompt import SYSTEM_PROMPT
+from latch.core.events import (
+    SessionFinishedEvent,
+    SessionStartedEvent,
+    ToolFinishedEvent,
+    UserMessageEvent,
+)
+from latch.core.limits import Limits
+from latch.core.loop import run_loop
+from latch.core.messages import ToolDefinition
+from latch.core.session import SessionStore
+from latch.models.base import UsageLimitError
+from latch.models.openai_chat import OpenAIChatClient
+from latch.permissions.policy import PermissionPolicy
+from latch.sandbox.base import SandboxInfraError
+from latch.sandbox.container import ContainerSandbox
+from latch.sandbox.workspace import (
+    SessionPaths,
+    create_session_workspace,
+    session_paths,
+)
+from latch.tools.base import Tool
+from latch.tools.files import EditFileTool, ReadFileTool, WriteFileTool
+from latch.tools.registry import ToolRegistry
+from latch.tools.search import GrepTool, ListFilesTool
+from latch.tools.shell import BashTool
+from latch.tools.testing import CoverageReportTool, RunTestsTool
+from latch_bench.fingerprint import Fingerprint, compute_fingerprint
+from latch_bench.grader import Grader, GradeResult
+from latch_bench.task import Task
+
+MINIMAL_PROMPT = (
+    "You are a coding agent. Work in /workspace and use bash to inspect files, "
+    "edit code, and run tests.\nFinish with a short summary."
+)
+NOOP_PROMPT = "No-op baseline. Do not change anything."
+Configuration = Literal["full", "minimal", "noop"]
+
+
+class EvalPaused(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class RunnerConfig:
+    configuration: Configuration = "full"
+    model: str = DEFAULT_MODEL
+    trials: int = 5
+    concurrency: int = 2
+    runtime: str = "docker"
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    temperature: float | None = None
+
+
+class TrialRecord(BaseModel):
+    task_id: str
+    family: str
+    split: str
+    trial: int
+    configuration: str
+    fingerprint: str
+    uncommitted: bool
+    status: Literal["complete", "infra_error"]
+    passed: bool | None
+    component_scores: dict[str, Any]
+    failure_category: str | None
+    stop_reason: str
+    steps: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    cost_usd: float = 0.0
+    wall_time_s: float = 0.0
+    tool_error_count: int = 0
+    session_id: str | None = None
+    database_path: str | None = None
+    workspace_path: str | None = None
+    error: str | None = None
+    recorded_at: datetime
+
+
+@dataclass(frozen=True)
+class TrialPlan:
+    task: Task
+    trial: int
+    fingerprint: Fingerprint
+
+
+@dataclass(frozen=True)
+class _RunTotals:
+    stop_reason: str
+    steps: int
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    cost_usd: float
+    wall_time_s: float
+
+
+def load_records(results_path: Path) -> list[TrialRecord]:
+    path = Path(results_path)
+    if not path.exists():
+        return []
+    records: list[TrialRecord] = []
+    for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            records.append(TrialRecord.model_validate_json(line))
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Invalid trial record on line {line_number} of {path}: {exc}"
+            ) from exc
+    return records
+
+
+def append_record(results_path: Path, record: TrialRecord) -> None:
+    path = Path(results_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(record.model_dump_json() + "\n")
+        handle.flush()
+
+
+def map_stop_reason(stop_reason: str) -> str:
+    if stop_reason in ("max_steps", "max_cost"):
+        return "budget_exhausted"
+    if stop_reason == "max_time":
+        return "timeout"
+    return stop_reason
+
+
+def _full_tools() -> list[Tool]:
+    return [
+        ReadFileTool(),
+        WriteFileTool(),
+        EditFileTool(),
+        ListFilesTool(),
+        GrepTool(),
+        BashTool(),
+        RunTestsTool(),
+        CoverageReportTool(),
+    ]
+
+
+def _minimal_tools() -> list[Tool]:
+    return [BashTool()]
+
+
+class EvalRunner:
+    def __init__(
+        self,
+        tasks: list[Task],
+        config: RunnerConfig,
+        *,
+        results_path: Path,
+        state_dir: Path | None = None,
+        api_key: str | None = None,
+        repo_root: Path | None = None,
+        on_record: Callable[[TrialRecord], None] | None = None,
+    ) -> None:
+        self.tasks = tasks
+        self.config = config
+        self.results_path = Path(results_path)
+        self.state_dir = Path(state_dir or default_state_dir())
+        self.repo_root = repo_root
+        self.on_record = on_record
+        self._api_key = api_key
+        self._write_lock = asyncio.Lock()
+        self._image_digits: dict[str, str] = {}
+
+    def _system_prompt(self) -> str:
+        if self.config.configuration == "full":
+            return SYSTEM_PROMPT
+        if self.config.configuration == "minimal":
+            return MINIMAL_PROMPT
+        return NOOP_PROMPT
+
+    def _tools(self) -> list[Tool]:
+        if self.config.configuration == "full":
+            return _full_tools()
+        if self.config.configuration == "minimal":
+            return _minimal_tools()
+        return []
+
+    def _fingerprint_for(self, task: Task) -> Fingerprint:
+        registry = ToolRegistry(self._tools())
+        fingerprint = compute_fingerprint(
+            task=task,
+            model=self.config.model if self.config.configuration != "noop" else "noop",
+            system_prompt=self._system_prompt(),
+            tool_definitions=registry.definitions(),
+            max_output_tokens=self.config.max_output_tokens,
+            temperature=self.config.temperature,
+            configuration=self.config.configuration,
+            runtime=self.config.runtime,
+            repo_root=self.repo_root,
+            image_digest=self._image_digits.get(task.image),
+        )
+        self._image_digits[task.image] = fingerprint.components["image"]
+        return fingerprint
+
+    def _plans(self, existing: list[TrialRecord]) -> list[TrialPlan]:
+        completed = {
+            (record.fingerprint, record.task_id, record.trial)
+            for record in existing
+            if record.status == "complete"
+        }
+        plans: list[TrialPlan] = []
+        for task in self.tasks:
+            fingerprint = self._fingerprint_for(task)
+            for trial in range(1, self.config.trials + 1):
+                if (fingerprint.value, task.id, trial) in completed:
+                    continue
+                plans.append(TrialPlan(task=task, trial=trial, fingerprint=fingerprint))
+        return plans
+
+    def _api_key_value(self) -> str:
+        if self._api_key is None:
+            self._api_key = read_api_key()
+        return self._api_key
+
+    def _session_id(self, plan: TrialPlan) -> str:
+        return f"eval-{plan.fingerprint.value[:12]}-{plan.task.id}-t{plan.trial}"
+
+    def _ensure_workspace(self, task: Task, session_id: str) -> SessionPaths:
+        paths = session_paths(self.state_dir, session_id)
+        if not paths.workspace.exists():
+            return create_session_workspace(task.workspace_dir, self.state_dir, session_id)
+        return paths
+
+    def _existing_finished(self, store: SessionStore) -> SessionFinishedEvent | None:
+        events = store.events()
+        finished = [
+            event for event in events if isinstance(event, SessionFinishedEvent)
+        ]
+        if not finished:
+            return None
+        last = finished[-1]
+        if last.stop_reason == "infra_error":
+            return None
+        return last
+
+    def _noop_events(
+        self, plan: TrialPlan, store: SessionStore
+    ) -> None:
+        if store.events():
+            return
+        tool_definitions: list[ToolDefinition] = []
+        store.emit(
+            SessionStartedEvent,
+            system_prompt=NOOP_PROMPT,
+            tool_definitions=tool_definitions,
+            config={
+                "configuration": "noop",
+                "model": "noop",
+                "sandbox_image": plan.task.image,
+            },
+            fingerprint=plan.fingerprint.value,
+        )
+        store.emit(UserMessageEvent, text=plan.task.instruction, origin="human")
+        store.emit(
+            SessionFinishedEvent,
+            stop_reason="completed",
+            steps=0,
+            input_tokens=0,
+            output_tokens=0,
+            cached_tokens=0,
+            cost_usd=0.0,
+            duration_ms=0,
+        )
+
+    async def _grade_workspace(
+        self, plan: TrialPlan, workspace: Path
+    ) -> GradeResult:
+        grader = Grader(plan.task, runtime=self.config.runtime)
+        return await grader.grade(workspace)
+
+    def _build_record(
+        self,
+        *,
+        plan: TrialPlan,
+        status: Literal["complete", "infra_error"],
+        passed: bool | None,
+        component_scores: dict[str, Any],
+        failure_category: str | None,
+        totals: _RunTotals,
+        tool_error_count: int,
+        session_id: str | None,
+        database_path: str | None,
+        workspace_path: str | None,
+        error: str | None = None,
+    ) -> TrialRecord:
+        return TrialRecord(
+            task_id=plan.task.id,
+            family=plan.task.family,
+            split=plan.task.split,
+            trial=plan.trial,
+            configuration=self.config.configuration,
+            fingerprint=plan.fingerprint.value,
+            uncommitted=plan.fingerprint.dirty,
+            status=status,
+            passed=passed,
+            component_scores=component_scores,
+            failure_category=failure_category,
+            stop_reason=totals.stop_reason,
+            steps=totals.steps,
+            input_tokens=totals.input_tokens,
+            output_tokens=totals.output_tokens,
+            cached_tokens=totals.cached_tokens,
+            cost_usd=totals.cost_usd,
+            wall_time_s=totals.wall_time_s,
+            tool_error_count=tool_error_count,
+            session_id=session_id,
+            database_path=database_path,
+            workspace_path=workspace_path,
+            error=error,
+            recorded_at=datetime.now(UTC),
+        )
+
+    async def _run_noop_trial(self, plan: TrialPlan) -> TrialRecord:
+        started = time.monotonic()
+        session_id = self._session_id(plan)
+        paths = self._ensure_workspace(plan.task, session_id)
+        store = SessionStore(self.state_dir / "latch.db", session_id=session_id)
+        self._noop_events(plan, store)
+        try:
+            grade = await self._grade_workspace(plan, paths.workspace)
+        except SandboxInfraError as exc:
+            totals = _RunTotals("infra_error", 0, 0, 0, 0, 0.0, time.monotonic() - started)
+            return self._build_record(
+                plan=plan,
+                status="infra_error",
+                passed=None,
+                component_scores={},
+                failure_category=None,
+                totals=totals,
+                tool_error_count=0,
+                session_id=session_id,
+                database_path=str(store.db_path),
+                workspace_path=str(paths.workspace),
+                error=str(exc),
+            )
+        totals = _RunTotals(
+            "completed", 0, 0, 0, 0, 0.0, time.monotonic() - started
+        )
+        failure = (
+            None
+            if grade.passed
+            else (grade.failure_category or map_stop_reason("completed"))
+        )
+        return self._build_record(
+            plan=plan,
+            status="complete",
+            passed=grade.passed,
+            component_scores=grade.component_scores,
+            failure_category=failure,
+            totals=totals,
+            tool_error_count=0,
+            session_id=session_id,
+            database_path=str(store.db_path),
+            workspace_path=str(paths.workspace),
+        )
+
+    async def _run_model_trial(self, plan: TrialPlan) -> TrialRecord:
+        started = time.monotonic()
+        session_id = self._session_id(plan)
+        paths = self._ensure_workspace(plan.task, session_id)
+        store = SessionStore(self.state_dir / "latch.db", session_id=session_id)
+        existing_finished = self._existing_finished(store)
+        if existing_finished is not None:
+            totals = _RunTotals(
+                stop_reason=existing_finished.stop_reason,
+                steps=existing_finished.steps,
+                input_tokens=existing_finished.input_tokens,
+                output_tokens=existing_finished.output_tokens,
+                cached_tokens=existing_finished.cached_tokens,
+                cost_usd=existing_finished.cost_usd,
+                wall_time_s=max(existing_finished.duration_ms / 1000.0, 0.0),
+            )
+            tool_errors = sum(
+                1
+                for event in store.events()
+                if isinstance(event, ToolFinishedEvent) and event.is_error
+            )
+            grade = await self._grade_workspace(plan, paths.workspace)
+            failure = (
+                None
+                if grade.passed
+                else (
+                    grade.failure_category
+                    if grade.failure_category is not None
+                    else map_stop_reason(totals.stop_reason)
+                )
+            )
+            return self._build_record(
+                plan=plan,
+                status="complete",
+                passed=grade.passed,
+                component_scores=grade.component_scores,
+                failure_category=failure,
+                totals=totals,
+                tool_error_count=tool_errors,
+                session_id=session_id,
+                database_path=str(store.db_path),
+                workspace_path=str(paths.workspace),
+            )
+
+        tools = self._tools()
+        prompt = self._system_prompt()
+        sandbox = ContainerSandbox(
+            workspace=paths.workspace,
+            artifacts_dir=paths.artifacts,
+            image=plan.task.image,
+            runtime=self.config.runtime,
+        )
+        await sandbox.start()
+        client: OpenAIChatClient | None = None
+        result = None
+        try:
+            client = OpenAIChatClient(
+                api_key=self._api_key_value(),
+                base_url=DEFAULT_BASE_URL,
+                usage_url=DEFAULT_USAGE_URL,
+                timeout_s=60.0,
+            )
+            result = await run_loop(
+                log=store,
+                user_task=plan.task.instruction,
+                model=self.config.model,
+                client=client,
+                tools=ToolRegistry(tools),
+                sandbox=sandbox,
+                artifacts_dir=paths.artifacts,
+                permissions=PermissionPolicy.headless(),
+                system_prompt=prompt,
+                limits=Limits(
+                    max_steps=plan.task.limits.max_steps,
+                    max_cost_usd=plan.task.limits.max_cost_usd,
+                    max_time_s=plan.task.limits.timeout_s,
+                ),
+                config_snapshot={
+                    "configuration": self.config.configuration,
+                    "model": self.config.model,
+                    "task_id": plan.task.id,
+                    "trial": plan.trial,
+                    "sandbox_image": plan.task.image,
+                },
+                max_output_tokens=self.config.max_output_tokens,
+                temperature=self.config.temperature,
+                resume=bool(store.events()),
+            )
+        finally:
+            if client is not None:
+                await client.aclose()
+            await sandbox.close()
+        assert result is not None
+        events = store.events()
+        tool_errors = sum(
+            1
+            for event in events
+            if isinstance(event, ToolFinishedEvent) and event.is_error
+        )
+        totals = _RunTotals(
+            stop_reason=result.stop_reason,
+            steps=result.steps,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cached_tokens=result.cached_tokens,
+            cost_usd=result.cost_usd,
+            wall_time_s=time.monotonic() - started,
+        )
+        if result.stop_reason == "infra_error":
+            return self._build_record(
+                plan=plan,
+                status="infra_error",
+                passed=None,
+                component_scores={},
+                failure_category=None,
+                totals=totals,
+                tool_error_count=tool_errors,
+                session_id=session_id,
+                database_path=str(store.db_path),
+                workspace_path=str(paths.workspace),
+                error="agent run ended with infra_error",
+            )
+        try:
+            grade = await self._grade_workspace(plan, paths.workspace)
+        except SandboxInfraError as exc:
+            return self._build_record(
+                plan=plan,
+                status="infra_error",
+                passed=None,
+                component_scores={},
+                failure_category=None,
+                totals=totals,
+                tool_error_count=tool_errors,
+                session_id=session_id,
+                database_path=str(store.db_path),
+                workspace_path=str(paths.workspace),
+                error=str(exc),
+            )
+        failure = (
+            None
+            if grade.passed
+            else (
+                grade.failure_category
+                if grade.failure_category is not None
+                else map_stop_reason(totals.stop_reason)
+            )
+        )
+        return self._build_record(
+            plan=plan,
+            status="complete",
+            passed=grade.passed,
+            component_scores=grade.component_scores,
+            failure_category=failure,
+            totals=totals,
+            tool_error_count=tool_errors,
+            session_id=session_id,
+            database_path=str(store.db_path),
+            workspace_path=str(paths.workspace),
+        )
+
+    async def _run_trial(self, plan: TrialPlan) -> TrialRecord | None:
+        try:
+            if self.config.configuration == "noop":
+                record = await self._run_noop_trial(plan)
+            else:
+                record = await self._run_model_trial(plan)
+        except UsageLimitError:
+            raise
+        except SandboxInfraError as exc:
+            totals = _RunTotals("infra_error", 0, 0, 0, 0, 0.0, 0.0)
+            record = self._build_record(
+                plan=plan,
+                status="infra_error",
+                passed=None,
+                component_scores={},
+                failure_category=None,
+                totals=totals,
+                tool_error_count=0,
+                session_id=None,
+                database_path=None,
+                workspace_path=None,
+                error=str(exc),
+            )
+        if record is not None:
+            async with self._write_lock:
+                append_record(self.results_path, record)
+            if self.on_record is not None:
+                self.on_record(record)
+        return record
+
+    async def run(self) -> list[TrialRecord]:
+        existing = load_records(self.results_path)
+        plans = self._plans(existing)
+        if not plans:
+            return []
+        queue: asyncio.Queue[TrialPlan] = asyncio.Queue()
+        for plan in plans:
+            queue.put_nowait(plan)
+        written: list[TrialRecord] = []
+        stop_event = asyncio.Event()
+        paused = False
+
+        async def worker() -> None:
+            nonlocal paused
+            while not stop_event.is_set():
+                try:
+                    plan = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    record = await self._run_trial(plan)
+                    if record is not None:
+                        written.append(record)
+                except UsageLimitError:
+                    paused = True
+                    stop_event.set()
+                    return
+                finally:
+                    queue.task_done()
+
+        workers = [
+            asyncio.create_task(worker())
+            for _ in range(max(1, min(self.config.concurrency, len(plans))))
+        ]
+        await asyncio.gather(*workers)
+        if paused:
+            raise EvalPaused(
+                f"OpenCode Go usage limit reached after {len(written)} trial(s); "
+                "completed trials are kept and unfinished trials resume on the next run."
+            )
+        return written

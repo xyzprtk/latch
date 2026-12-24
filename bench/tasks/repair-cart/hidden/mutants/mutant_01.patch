@@ -1,0 +1,11 @@
+--- a/cart.py
++++ b/cart.py
+@@ -3,7 +3,7 @@
+     for price in prices:
+         if price < 0:
+             raise ValueError("price cannot be negative")
+-        total += price
++        total -= price
+     return total
+ 
+ 

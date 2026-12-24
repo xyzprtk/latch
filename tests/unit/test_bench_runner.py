@@ -1,0 +1,234 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from latch.context.prompt import SYSTEM_PROMPT
+from latch.models.base import UsageLimitError
+from latch_bench.fingerprint import Fingerprint
+from latch_bench.runner import (
+    EvalPaused,
+    EvalRunner,
+    RunnerConfig,
+    TrialPlan,
+    TrialRecord,
+    append_record,
+    load_records,
+    map_stop_reason,
+)
+from latch_bench.task import load_tasks
+
+
+def _record(plan: TrialPlan, *, passed: bool = True) -> TrialRecord:
+    return TrialRecord(
+        task_id=plan.task.id,
+        family=plan.task.family,
+        split=plan.task.split,
+        trial=plan.trial,
+        configuration="noop",
+        fingerprint=plan.fingerprint.value,
+        uncommitted=plan.fingerprint.dirty,
+        status="complete",
+        passed=passed,
+        component_scores={},
+        failure_category=None if passed else "tests_fail",
+        stop_reason="completed",
+        recorded_at=datetime.now(UTC),
+    )
+
+
+class FakeRunner(EvalRunner):
+    def __init__(self, *args, responder, fingerprint_value="fp", dirty=False, **kwargs):  # type: ignore[no-untyped-def]
+        super().__init__(*args, **kwargs)
+        self.responder = responder
+        self.fingerprint_value = fingerprint_value
+        self.dirty = dirty
+
+    def _fingerprint_for(self, task):  # type: ignore[no-untyped-def]
+        return Fingerprint(
+            value=self.fingerprint_value,
+            dirty=self.dirty,
+            components={},
+        )
+
+    async def _run_noop_trial(self, plan: TrialPlan) -> TrialRecord:
+        result = self.responder(plan)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+def test_records_round_trip_and_corrupt_line_raises(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    path = tmp_path / "trials.jsonl"
+    record = _record(plan)
+    append_record(path, record)
+    loaded = load_records(path)
+    assert loaded == [record]
+    path.write_text(path.read_text(encoding="utf-8") + "not json\n", encoding="utf-8")
+    with pytest.raises(RuntimeError):
+        load_records(path)
+    assert load_records(tmp_path / "missing.jsonl") == []
+
+
+def test_stop_reason_mapping() -> None:
+    assert map_stop_reason("max_steps") == "budget_exhausted"
+    assert map_stop_reason("max_cost") == "budget_exhausted"
+    assert map_stop_reason("max_time") == "timeout"
+    assert map_stop_reason("doom_loop") == "doom_loop"
+    assert map_stop_reason("completed") == "completed"
+
+
+def test_baseline_configurations_wire_prompts_and_tools(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    full = EvalRunner(
+        [task],
+        RunnerConfig(configuration="full"),
+        results_path=tmp_path / "full.jsonl",
+        state_dir=tmp_path / "state",
+    )
+    assert full._system_prompt() == SYSTEM_PROMPT
+    assert {tool.name for tool in full._tools()} >= {
+        "read_file",
+        "write_file",
+        "edit_file",
+        "bash",
+        "run_tests",
+        "coverage_report",
+    }
+    minimal = EvalRunner(
+        [task],
+        RunnerConfig(configuration="minimal"),
+        results_path=tmp_path / "minimal.jsonl",
+        state_dir=tmp_path / "state",
+    )
+    assert [tool.name for tool in minimal._tools()] == ["bash"]
+    assert "bash" in minimal._system_prompt()
+    noop = EvalRunner(
+        [task],
+        RunnerConfig(configuration="noop"),
+        results_path=tmp_path / "noop.jsonl",
+        state_dir=tmp_path / "state",
+    )
+    assert noop._tools() == []
+    assert "No-op" in noop._system_prompt()
+
+
+def test_plans_skip_completed_and_retry_infra_error(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    results = tmp_path / "trials.jsonl"
+    existing = [
+        TrialRecord(
+            task_id=task.id,
+            family=task.family,
+            split=task.split,
+            trial=1,
+            configuration="noop",
+            fingerprint="fp",
+            uncommitted=False,
+            status="complete",
+            passed=True,
+            component_scores={},
+            failure_category=None,
+            stop_reason="completed",
+            recorded_at=datetime.now(UTC),
+        ),
+        TrialRecord(
+            task_id=task.id,
+            family=task.family,
+            split=task.split,
+            trial=2,
+            configuration="noop",
+            fingerprint="fp",
+            uncommitted=False,
+            status="infra_error",
+            passed=None,
+            component_scores={},
+            failure_category=None,
+            stop_reason="infra_error",
+            recorded_at=datetime.now(UTC),
+        ),
+    ]
+    for record in existing:
+        append_record(results, record)
+    runner = EvalRunner(
+        [task],
+        RunnerConfig(configuration="noop", trials=2, concurrency=1),
+        results_path=results,
+        state_dir=tmp_path / "state",
+    )
+    # Replace the real Docker-based fingerprint with a deterministic one.
+    runner._fingerprint_for = lambda _task: Fingerprint(  # type: ignore[method-assign]
+        value="fp", dirty=False, components={}
+    )
+    plans = runner._plans(existing)
+    assert [(plan.task.id, plan.trial) for plan in plans] == [(task.id, 2)]
+
+    changed = list(existing)
+    changed[0] = changed[0].model_copy(update={"fingerprint": "old"})
+    changed[1] = changed[1].model_copy(update={"fingerprint": "old"})
+    assert len(runner._plans(changed)) == 2
+
+
+async def test_run_pauses_on_usage_limit_then_resumes_without_repeating(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    results = tmp_path / "trials.jsonl"
+    state_dir = tmp_path / "state"
+    calls: list[int] = []
+
+    def responder(plan: TrialPlan):  # type: ignore[no-untyped-def]
+        calls.append(plan.trial)
+        if plan.trial == 2 and len(calls) == 2:
+            return UsageLimitError("limit")
+        return _record(plan)
+
+    first = FakeRunner(
+        [task],
+        RunnerConfig(configuration="noop", trials=2, concurrency=1),
+        results_path=results,
+        state_dir=state_dir,
+        responder=responder,
+    )
+    with pytest.raises(EvalPaused):
+        await first.run()
+    records = load_records(results)
+    assert [record.trial for record in records] == [1]
+    assert records[0].passed is True
+
+    second = FakeRunner(
+        [task],
+        RunnerConfig(configuration="noop", trials=2, concurrency=1),
+        results_path=results,
+        state_dir=state_dir,
+        responder=lambda plan: _record(plan),
+    )
+    written = await second.run()
+    assert [record.trial for record in written] == [2]
+    records = load_records(results)
+    assert [record.trial for record in records] == [1, 2]
+
+    assert await second.run() == []
+
+
+async def test_run_marks_dirty_and_runs_concurrently(tmp_path: Path) -> None:
+    tasks = load_tasks()[:2]
+    results = tmp_path / "trials.jsonl"
+    runner = FakeRunner(
+        tasks,
+        RunnerConfig(configuration="noop", trials=2, concurrency=2),
+        results_path=results,
+        state_dir=tmp_path / "state",
+        responder=lambda plan: _record(plan, passed=False),
+        fingerprint_value="fp-dirty",
+        dirty=True,
+    )
+    written = await runner.run()
+    assert len(written) == 4
+    assert all(record.uncommitted for record in written)
+    assert all(record.passed is False for record in written)
+    assert len(load_records(results)) == 4

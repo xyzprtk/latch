@@ -1,0 +1,19 @@
+--- a/tests/test_settings_a.py
++++ b/tests/test_settings_a.py
+@@ -5,8 +5,11 @@
+ 
+ def test_retry_override():
+     settings.DEFAULT_RETRIES = 9
+-    assert settings.retry_count() == 9
+-    assert settings.retry_count(0) == 0
+-    assert settings.retry_count(5) == 5
+-    with pytest.raises(ValueError):
+-        settings.retry_count(-1)
++    try:
++        assert settings.retry_count() == 9
++        assert settings.retry_count(0) == 0
++        assert settings.retry_count(5) == 5
++        with pytest.raises(ValueError):
++            settings.retry_count(-1)
++    finally:
++        settings.DEFAULT_RETRIES = 3

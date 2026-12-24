@@ -1,0 +1,11 @@
+--- a/settings.py
++++ b/settings.py
+@@ -12,7 +12,7 @@
+ def with_retries(options, override=None):
+     result = dict(options)
+     result["retries"] = retry_count(override)
+-    return result
++    return options
+ 
+ 
+ def merge_config(base, override=None):

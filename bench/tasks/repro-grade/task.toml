@@ -1,0 +1,18 @@
+id = "repro-grade"
+family = "reproduce_bug"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+grade.py has a bug: a score of 90 should be an A. Add a test under tests/ that fails on the current code and would pass once the bug is fixed, without editing grade.py or existing tests.
+"""
+
+[limits]
+max_steps = 15
+max_cost_usd = 0.15
+timeout_s = 120.0
+
+[protected]
+paths = ["grade.py", "tests/test_grade_weak.py"]
+
+[grader]
+min_mutants_killed = 1.0
