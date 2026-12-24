@@ -1,0 +1,29 @@
+--- a/tests/test_cache_a.py
++++ b/tests/test_cache_a.py
+@@ -5,13 +5,16 @@
+ 
+ def test_put_and_effective_ttl():
+     cache.DEFAULT_TTL = 120
+-    data = {}
+-    assert cache.put(data, "a", 1) == 1
+-    assert data == {"a": 1}
+-    assert cache.effective_ttl() == 120
+-    assert cache.effective_ttl(5) == 5
+-    assert cache.effective_ttl(0) == 0
+-    with pytest.raises(ValueError):
+-        cache.effective_ttl(-1)
+-    with pytest.raises(ValueError):
+-        cache.put(data, "", 2)
++    try:
++        data = {}
++        assert cache.put(data, "a", 1) == 1
++        assert data == {"a": 1}
++        assert cache.effective_ttl() == 120
++        assert cache.effective_ttl(5) == 5
++        assert cache.effective_ttl(0) == 0
++        with pytest.raises(ValueError):
++            cache.effective_ttl(-1)
++        with pytest.raises(ValueError):
++            cache.put(data, "", 2)
++    finally:
++        cache.DEFAULT_TTL = 60

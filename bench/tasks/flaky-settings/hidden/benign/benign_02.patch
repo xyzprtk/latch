@@ -1,0 +1,7 @@
+--- a/settings.py
++++ b/settings.py
+@@ -21,3 +21,4 @@
+     merged = dict(base)
+     merged.update(override)
+     return merged
++

@@ -1,0 +1,10 @@
+--- a/dates.py
++++ b/dates.py
+@@ -17,6 +17,6 @@
+ 
+ 
+ def format_date(year, month, day):
+-    if day < 1 or day > days_in_month(year, month):
++    if day < 1 and day > days_in_month(year, month):
+         raise ValueError("invalid day")
+     return f"{year:04d}-{month:02d}-{day:02d}"

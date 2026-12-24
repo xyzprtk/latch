@@ -1,0 +1,11 @@
+--- a/cart.py
++++ b/cart.py
+@@ -15,7 +15,7 @@
+ 
+ def shipping(total):
+     if total >= 100:
+-        return 0
++        return 2
+     if total >= 50:
+         return 5
+     return 10

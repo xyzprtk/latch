@@ -1,0 +1,7 @@
+--- a/textutil.py
++++ b/textutil.py
+@@ -15,3 +15,4 @@
+ def count_words(text):
+     words = text.split()
+     return len(words)
++

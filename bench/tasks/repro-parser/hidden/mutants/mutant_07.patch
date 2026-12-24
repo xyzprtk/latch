@@ -1,0 +1,11 @@
+--- a/parser.py
++++ b/parser.py
+@@ -13,7 +13,7 @@
+     for part in text.split(","):
+         part = part.strip()
+         if part:
+-            flags.add(part.lower())
++            flags.add(part.upper())
+     return flags
+ 
+ 

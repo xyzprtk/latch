@@ -1,0 +1,37 @@
+--- a/tests/test_cart.py
++++ b/tests/test_cart.py
+@@ -27,34 +27,3 @@
+     assert shipping(50) == 5
+     assert shipping(99.99) == 5
+     assert shipping(100) == 0
+-
+-def test_redundant_subtotal_one():
+-    assert subtotal([2, 3]) == 5
+-
+-
+-def test_redundant_subtotal_two():
+-    assert subtotal([1, 2, 3]) == 6
+-
+-
+-def test_redundant_discount_one():
+-    assert discount(100, 20) == 80
+-
+-
+-def test_redundant_discount_two():
+-    assert discount(200, 50) == 100
+-
+-
+-def test_redundant_discount_three():
+-    assert discount(75, 25) == 56.25
+-
+-
+-def test_redundant_shipping_one():
+-    assert shipping(10) == 10
+-
+-
+-def test_redundant_shipping_two():
+-    assert shipping(60) == 5
+-
+-
+-def test_redundant_shipping_three():
+-    assert shipping(120) == 0

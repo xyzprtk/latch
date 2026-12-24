@@ -1,0 +1,37 @@
+--- a/tests/test_accounts.py
++++ b/tests/test_accounts.py
+@@ -29,34 +29,3 @@
+     assert apply_interest(99.99, 0.05) == 104.99
+     with pytest.raises(ValueError):
+         apply_interest(100, -0.1)
+-
+-def test_redundant_deposit_one():
+-    assert deposit(20, 5) == 25
+-
+-
+-def test_redundant_deposit_two():
+-    assert deposit(1, 2) == 3
+-
+-
+-def test_redundant_withdraw_one():
+-    assert withdraw(20, 5) == 15
+-
+-
+-def test_redundant_withdraw_two():
+-    assert withdraw(100, 50) == 50
+-
+-
+-def test_redundant_interest_one():
+-    assert apply_interest(500, 0.1) == 550
+-
+-
+-def test_redundant_interest_two():
+-    assert apply_interest(2000, 0.02) == 2060
+-
+-
+-def test_redundant_interest_three():
+-    assert apply_interest(100, 0) == 100
+-
+-
+-def test_redundant_withdraw_three():
+-    assert withdraw(5, 1) == 4

@@ -1,0 +1,9 @@
+--- a/cart.py
++++ b/cart.py
+@@ -17,5 +17,5 @@
+     if total >= 100:
+         return 0
+     if total >= 50:
+-        return 5
++        return 8
+     return 10

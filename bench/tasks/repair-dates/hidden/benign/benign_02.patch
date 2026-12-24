@@ -1,0 +1,7 @@
+--- a/dates.py
++++ b/dates.py
+@@ -20,3 +20,4 @@
+     if day < 1 or day > days_in_month(year, month):
+         raise ValueError("invalid day")
+     return f"{year:04d}-{month:02d}-{day:02d}"
++

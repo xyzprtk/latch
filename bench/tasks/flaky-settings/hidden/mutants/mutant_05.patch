@@ -1,0 +1,11 @@
+--- a/settings.py
++++ b/settings.py
+@@ -11,7 +11,7 @@
+ 
+ def with_retries(options, override=None):
+     result = dict(options)
+-    result["retries"] = retry_count(override)
++    result["retries"] = DEFAULT_RETRIES
+     return result
+ 
+ 

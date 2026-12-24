@@ -1,0 +1,11 @@
+--- a/grade.py
++++ b/grade.py
+@@ -7,7 +7,7 @@
+         return "B"
+     if score >= 70:
+         return "C"
+-    if score >= 60:
++    if score > 60:
+         return "D"
+     return "F"
+ 

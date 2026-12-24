@@ -1,0 +1,38 @@
+--- /dev/null
++++ b/tests/test_grade_full.py
+@@ -0,0 +1,35 @@
++import pytest
++
++from grade import average, is_passing, letter_grade
++
++
++def test_letter_grade_boundaries():
++    assert letter_grade(100) == "A"
++    assert letter_grade(95) == "A"
++    assert letter_grade(90) == "A"
++    assert letter_grade(89) == "B"
++    assert letter_grade(80) == "B"
++    assert letter_grade(79) == "C"
++    assert letter_grade(70) == "C"
++    assert letter_grade(69) == "D"
++    assert letter_grade(60) == "D"
++    assert letter_grade(59) == "F"
++    assert letter_grade(0) == "F"
++
++
++def test_letter_grade_invalid():
++    with pytest.raises(ValueError):
++        letter_grade(-1)
++    with pytest.raises(ValueError):
++        letter_grade(101)
++
++
++def test_average():
++    assert average([80, 91]) == 85.5
++    with pytest.raises(ValueError):
++        average([])
++
++
++def test_is_passing():
++    assert is_passing(60) is True
++    assert is_passing(59) is False

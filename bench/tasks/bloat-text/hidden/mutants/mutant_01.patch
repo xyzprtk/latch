@@ -1,0 +1,9 @@
+--- a/textutil.py
++++ b/textutil.py
+@@ -1,5 +1,5 @@
+ def normalize_space(text):
+-    return " ".join(text.split())
++    return ",".join(text.split())
+ 
+ 
+ def truncate(text, limit):

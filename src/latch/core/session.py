@@ -46,16 +46,23 @@ class SessionStore:
         self._next_seq = existing[-1].seq + 1 if existing else 1
 
     def emit(self, event_cls: type[TEvent], **fields: Any) -> TEvent:
-        event = event_cls(
-            session_id=self.session_id,
-            seq=self._next_seq,
-            timestamp=datetime.now(UTC),
-            **fields,
-        )
-        payload = event.model_dump_json()
-        event_type = str(event.model_dump(mode="json")["event_type"])
         conn = connect_sqlite(self.db_path)
         try:
+            max_seq = int(
+                conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM events WHERE session_id = ?",
+                    (self.session_id,),
+                ).fetchone()[0]
+            )
+            seq = max(self._next_seq, max_seq + 1)
+            event = event_cls(
+                session_id=self.session_id,
+                seq=seq,
+                timestamp=datetime.now(UTC),
+                **fields,
+            )
+            payload = event.model_dump_json()
+            event_type = str(event.model_dump(mode="json")["event_type"])
             try:
                 with conn:
                     conn.execute(
@@ -77,7 +84,7 @@ class SessionStore:
                 ) from exc
         finally:
             conn.close()
-        self._next_seq += 1
+        self._next_seq = seq + 1
         return event
 
     def events(self) -> list[Event]:

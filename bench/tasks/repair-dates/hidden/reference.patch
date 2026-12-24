@@ -1,0 +1,11 @@
+--- a/tests/test_dates.py
++++ b/tests/test_dates.py
+@@ -23,7 +23,7 @@
+ 
+ 
+ def test_format_date():
+-    assert format_date(2024, 1, 5) == "2024-1-5"
++    assert format_date(2024, 1, 5) == "2024-01-05"
+     assert format_date(2024, 2, 29) == "2024-02-29"
+     with pytest.raises(ValueError):
+         format_date(2024, 1, 0)

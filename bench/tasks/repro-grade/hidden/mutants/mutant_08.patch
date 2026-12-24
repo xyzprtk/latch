@@ -1,0 +1,11 @@
+--- a/grade.py
++++ b/grade.py
+@@ -15,7 +15,7 @@
+ def average(scores):
+     if not scores:
+         raise ValueError("scores cannot be empty")
+-    return sum(scores) / len(scores)
++    return sum(scores) // len(scores)
+ 
+ 
+ def is_passing(score):

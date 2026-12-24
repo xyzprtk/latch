@@ -1,0 +1,11 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -13,7 +13,7 @@
+         raise ValueError("amount must be positive")
+     if amount > balance:
+         raise InsufficientFunds("insufficient funds")
+-    return balance - amount
++    return balance + amount
+ 
+ 
+ def apply_interest(balance, rate):

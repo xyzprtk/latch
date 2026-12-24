@@ -1,0 +1,7 @@
+--- a/parser.py
++++ b/parser.py
+@@ -19,3 +19,4 @@
+ 
+ def join_flags(flags):
+     return ",".join(sorted(flag.upper() for flag in flags))
++

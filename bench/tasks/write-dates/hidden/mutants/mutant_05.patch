@@ -1,0 +1,11 @@
+--- a/dates.py
++++ b/dates.py
+@@ -3,7 +3,7 @@
+         return True
+     if year % 100 == 0:
+         return False
+-    return year % 4 == 0
++    return year % 4 != 0
+ 
+ 
+ def days_in_month(year, month):

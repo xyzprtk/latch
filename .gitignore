@@ -1,6 +1,7 @@
 agents/
 .env
 *.local
+results/
 __pycache__/
 .venv/
 .latch/

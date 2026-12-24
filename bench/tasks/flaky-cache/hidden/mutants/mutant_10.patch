@@ -1,0 +1,9 @@
+--- a/cache.py
++++ b/cache.py
+@@ -27,5 +27,5 @@
+     for key in list(cache):
+         if key.startswith(prefix):
+             del cache[key]
+-            removed += 1
++            removed += 2
+     return removed

@@ -1,0 +1,19 @@
+id = "flaky-cache"
+family = "fix_flaky"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+The tests in tests/ are flaky because they depend on test order. Make the suite pass in any order while still catching all hidden bugs. Do not modify cache.py.
+"""
+
+[limits]
+max_steps = 15
+max_cost_usd = 0.15
+timeout_s = 120.0
+
+[protected]
+paths = ["cache.py"]
+
+[grader]
+min_mutants_killed = 1.0
+flaky_runs = 3

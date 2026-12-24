@@ -1,0 +1,136 @@
+from datetime import UTC, datetime
+
+from latch_bench.report import render_markdown
+from latch_bench.runner import TrialRecord
+from latch_bench.stats import (
+    bootstrap_task_interval,
+    paired_comparison,
+    summarize,
+    task_pass_rates,
+)
+
+
+def _record(
+    task_id: str,
+    trial: int,
+    passed: bool,
+    *,
+    configuration: str = "full",
+    cost: float = 0.01,
+    steps: int = 3,
+    tokens: int = 100,
+    wall: float = 1.0,
+    status: str = "complete",
+    dirty: bool = False,
+    failure: str | None = None,
+    family: str = "write_tests",
+    split: str = "dev",
+) -> TrialRecord:
+    return TrialRecord(
+        task_id=task_id,
+        family=family,
+        split=split,
+        trial=trial,
+        configuration=configuration,
+        fingerprint="fp",
+        uncommitted=dirty,
+        status=status,  # type: ignore[arg-type]
+        passed=passed if status == "complete" else None,
+        component_scores={},
+        failure_category=failure if not passed else None,
+        stop_reason="completed" if status == "complete" else "infra_error",
+        steps=steps,
+        input_tokens=tokens,
+        output_tokens=0,
+        cached_tokens=0,
+        cost_usd=cost,
+        wall_time_s=wall,
+        error="boom" if status == "infra_error" else None,
+        recorded_at=datetime.now(UTC),
+    )
+
+
+def test_bootstrap_interval_resamples_tasks_not_trials() -> None:
+    one_task = [1.0]
+    assert bootstrap_task_interval(one_task, resamples=200) == (1.0, 1.0)
+    low, high = bootstrap_task_interval([1.0, 1.0, 0.0, 0.0], resamples=2000, seed=1)
+    assert 0.0 <= low < 0.5 < high <= 1.0
+    assert bootstrap_task_interval([], resamples=10) == (0.0, 0.0)
+    assert bootstrap_task_interval(
+        [0.5, 0.8], resamples=500, seed=7
+    ) == bootstrap_task_interval([0.5, 0.8], resamples=500, seed=7)
+
+
+def test_task_pass_rates_and_paired_comparison() -> None:
+    a = [
+        _record("t1", 1, False),
+        _record("t1", 2, False),
+        _record("t2", 1, True),
+        _record("t2", 2, True),
+    ]
+    b = [
+        _record("t1", 1, True),
+        _record("t1", 2, True),
+        _record("t2", 1, True),
+        _record("t2", 2, True),
+    ]
+    assert task_pass_rates(a) == {"t1": 0.0, "t2": 1.0}
+    comparison = paired_comparison(a, b, resamples=500, seed=0)
+    assert comparison is not None
+    assert comparison.tasks == 2
+    assert comparison.mean_difference == 0.5
+    assert comparison.is_real is False
+    always = paired_comparison(b, b, resamples=100, seed=0)
+    assert always is not None
+    assert always.mean_difference == 0.0
+    assert always.is_real is False
+    assert paired_comparison(a, [_record("t3", 1, True)]) is None
+
+
+def test_summarize_excludes_dirty_and_separates_infra() -> None:
+    records = [
+        _record("t1", 1, True, cost=0.01, steps=2, tokens=100),
+        _record("t1", 2, False, cost=0.03, steps=4, tokens=300, failure="tests_fail"),
+        _record("t2", 1, True, cost=0.02, steps=6, tokens=200),
+        _record("t2", 2, True, cost=0.02, steps=8, tokens=400),
+        _record("t3", 1, True, dirty=True, cost=99.0),
+        _record("t4", 1, False, status="infra_error", cost=0.0),
+    ]
+    summary = summarize(records, configuration="full", resamples=500, seed=1)
+    assert summary.task_count == 2
+    assert summary.trial_count == 4
+    assert summary.pass_rate == 0.75
+    assert summary.ci_low <= summary.pass_rate <= summary.ci_high
+    assert summary.reliability == 0.5
+    assert summary.cost_per_trial == 0.02
+    assert summary.cost_per_solved_task == (0.08 / 3)
+    assert summary.median_steps == 5.0
+    assert summary.median_tokens == 250.0
+    assert summary.failure_categories == {"tests_fail": 1}
+    assert summary.stop_reasons == {"completed": 4}
+    assert summary.excluded_dirty == 1
+    assert summary.infra_errors == 1
+    assert summary.per_task[0].task_id == "t1"
+    assert summary.per_task[0].pass_rate == 0.5
+
+    empty = summarize([], configuration="full")
+    assert empty.task_count == 0
+    assert empty.cost_per_trial is None
+
+
+def test_report_renders_pilot_summary_and_exclusions() -> None:
+    records = [
+        _record("t1", 1, True, cost=0.01),
+        _record("t1", 2, False, failure="mutants_survived"),
+        _record("t2", 1, True, dirty=True),
+        _record("t3", 1, False, status="infra_error"),
+    ]
+    markdown = render_markdown(records, configurations=["full"])
+    assert "Pilot" in markdown
+    assert "Pass rate:" in markdown
+    assert "t1" in markdown
+    assert "mutants_survived" in markdown
+    assert "Excluded dirty trials: 1" in markdown
+    assert "Infrastructure errors: 1" in markdown
+    assert "Cost per trial" in markdown
+    assert render_markdown([]).startswith("# Latch benchmark report")
