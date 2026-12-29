@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from latch.models.base import UsageLimitError
 from latch_bench.opencode_harness import OpenCodeEnvironment
 from latch_bench.task import TaskLimits
 
@@ -49,6 +50,18 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
     home = tmp_path / "opencode-home"
     env = OpenCodeEnvironment(api_key="fake-key", binary=fake)
     await env.start()
+    limit_fake = tmp_path / "limit-opencode"
+    limit_fake.write_text(
+        "#!/bin/sh\n"
+        "echo '{\"type\":\"error\",\"sessionID\":\"fake-session\","
+        "\"error\":{\"type\":\"provider.rate_limit\","
+        "\"message\":\"Usage limit reached\"}}'\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    limit_fake.chmod(0o755)
+    limit_workspace = tmp_path / "limit-workspace"
+    limit_workspace.mkdir()
     try:
         result = await env.run_trial(
             workspace=workspace,
@@ -58,6 +71,16 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
             instruction="do the thing",
             limits=TaskLimits(max_steps=3, max_cost_usd=1.0, timeout_s=30.0),
         )
+        env.binary = limit_fake
+        with pytest.raises(UsageLimitError):
+            await env.run_trial(
+                workspace=limit_workspace,
+                home_dir=tmp_path / "limit-home",
+                model="deepseek-v4.1-flash",
+                reasoning_effort="max",
+                instruction="do the thing",
+                limits=TaskLimits(max_steps=3, max_cost_usd=1.0, timeout_s=30.0),
+            )
     finally:
         await env.stop()
     assert result.stop_reason == "completed"

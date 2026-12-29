@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from latch.models.base import TokenUsage
+from latch.models.base import TokenUsage, UsageLimitError
 from latch.models.pricing import calculate_cost_usd
 from latch_bench.task import TaskLimits
 
@@ -20,6 +20,24 @@ PROXY_PORT = 8080
 DEFAULT_BINARY = Path.home() / ".opencode" / "bin" / "opencode"
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "opencode"
 PROXY_SCRIPT = Path(__file__).with_name("opencode_proxy.py")
+
+
+def _is_usage_limit_error(message: str) -> bool:
+    lowered = message.lower()
+    return any(
+        phrase in lowered
+        for phrase in (
+            "usage limit",
+            "allowance",
+            "subscription",
+            "limit reached",
+            "rate limit",
+            "rate_limit",
+            "rate-limited",
+            "too many requests",
+            "429",
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -191,6 +209,58 @@ class OpenCodeEnvironment:
         await _docker([self.runtime, "network", "rm", self.network_name], timeout_s=15.0)
         self.started = False
 
+    def _model_config(self, model: str) -> dict[str, object] | None:
+        models_cache = self.cache_dir / "models.json"
+        if not models_cache.exists():
+            return None
+        try:
+            catalog = json.loads(models_cache.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        provider = catalog.get(OPENCODE_PROVIDER)
+        if not isinstance(provider, dict):
+            return None
+        models = provider.get("models")
+        if not isinstance(models, dict):
+            return None
+        entry = models.get(model)
+        if not isinstance(entry, dict):
+            return None
+        config: dict[str, object] = {}
+        name = entry.get("name")
+        if isinstance(name, str):
+            config["name"] = name
+        limit = entry.get("limit")
+        if isinstance(limit, dict):
+            config["limit"] = limit
+        capabilities: dict[str, object] = {}
+        if isinstance(entry.get("tool_call"), bool):
+            capabilities["tools"] = entry["tool_call"]
+        modalities = entry.get("modalities")
+        if isinstance(modalities, dict):
+            for key in ("input", "output"):
+                values = modalities.get(key)
+                if isinstance(values, list):
+                    capabilities[key] = [str(value) for value in values]
+        if entry.get("reasoning") is True:
+            effort_values: list[str] = []
+            options = entry.get("reasoning_options")
+            if isinstance(options, list):
+                for option in options:
+                    if (
+                        isinstance(option, dict)
+                        and option.get("type") == "effort"
+                        and isinstance(option.get("values"), list)
+                    ):
+                        effort_values.extend(str(v) for v in option["values"])
+            reasoning: dict[str, object] = {"supported": True}
+            if effort_values:
+                reasoning["effort"] = effort_values
+            capabilities["reasoning"] = reasoning
+        if capabilities:
+            config["capabilities"] = capabilities
+        return config
+
     def _prepare_home(
         self, home_dir: Path, *, model: str, effort: str | None
     ) -> None:
@@ -209,15 +279,34 @@ class OpenCodeEnvironment:
             source = self.cache_dir / name
             if source.exists():
                 shutil.copy(source, cache_dir / name)
+        plugins_dir = config_dir / "plugins"
+        plugins_dir.mkdir()
+        plugin_path = plugins_dir / "disable-title.ts"
+        plugin_path.write_text(
+            'import { Plugin } from "@opencode/plugin"\n\n'
+            "export default Plugin.define({\n"
+            '  id: "latch-disable-title",\n'
+            "  async setup(ctx) {\n"
+            '    await ctx.session.hook("title", (event) => {\n'
+            '      event.result = "Benchmark trial"\n'
+            "    })\n"
+            "  },\n"
+            "})\n",
+            encoding="utf-8",
+        )
+        provider_config: dict[str, object] = {
+            "settings": {
+                "baseURL": f"http://{self.proxy_name}:{PROXY_PORT}/v1",
+                "apiKey": "latch-proxy-placeholder",
+            }
+        }
+        model_config = self._model_config(model)
+        if model_config is not None:
+            provider_config["models"] = {model: model_config}
         config = {
             "$schema": "https://opencode.ai/config.json",
-            "providers": {
-                OPENCODE_PROVIDER: {
-                    "settings": {
-                        "baseURL": f"http://{self.proxy_name}:{PROXY_PORT}/v1"
-                    }
-                }
-            },
+            "plugins": ["./plugins/disable-title.ts"],
+            "providers": {OPENCODE_PROVIDER: provider_config},
         }
         (config_dir / "opencode.jsonc").write_text(
             json.dumps(config, indent=2) + "\n", encoding="utf-8"
@@ -284,8 +373,17 @@ class OpenCodeEnvironment:
             "-e",
             "XDG_STATE_HOME=/opencode-home/state",
             "-e",
-            "OPENCODE_API_KEY=latch-proxy-placeholder",
+            "OPENCODE_DISABLE_AUTOUPDATE=1",
+            "-e",
+            "OPENCODE_DISABLE_MODELS_FETCH=1",
         ]
+        if (self.cache_dir / "models.json").exists():
+            command.extend(
+                [
+                    "-e",
+                    "OPENCODE_MODELS_PATH=/opencode-home/cache/opencode/models.json",
+                ]
+            )
         if node_modules.exists():
             command.extend(
                 [
@@ -327,11 +425,14 @@ class OpenCodeEnvironment:
         session_id: str | None = None
         stop_reason: str | None = None
         error: str | None = None
+        last_event_error: str | None = None
+        usage_limit_message: str | None = None
         deadline = started + limits.timeout_s
 
         async def read_lines() -> None:
             nonlocal steps, input_tokens, output_tokens, cached_tokens, cost_usd
             nonlocal tool_error_count, session_id, stop_reason, error
+            nonlocal last_event_error, usage_limit_message
             assert process.stdout is not None
             with events_path.open("w", encoding="utf-8") as handle:
                 while True:
@@ -362,10 +463,30 @@ class OpenCodeEnvironment:
                         continue
                     if isinstance(event.get("sessionID"), str):
                         session_id = event["sessionID"]
+                    event_type = event.get("type")
+                    raw_error = event.get("error")
+                    if isinstance(raw_error, dict):
+                        detail = " ".join(
+                            str(value)
+                            for value in (
+                                raw_error.get("type"),
+                                raw_error.get("message"),
+                            )
+                            if value
+                        )
+                    elif raw_error is not None:
+                        detail = str(raw_error)
+                    else:
+                        detail = ""
+                    if event_type in ("error", "retry") and detail:
+                        last_event_error = detail[:500]
+                        if _is_usage_limit_error(detail):
+                            usage_limit_message = detail[:500]
+                            stop_reason = "usage_limit"
+                            return
                     part = event.get("part")
                     if not isinstance(part, dict):
                         continue
-                    event_type = event.get("type")
                     if event_type == "step_finish":
                         steps += 1
                         tokens = part.get("tokens")
@@ -428,16 +549,28 @@ class OpenCodeEnvironment:
                 stderr_text, encoding="utf-8"
             )
         wall_time_s = time.monotonic() - started
+        if usage_limit_message is not None:
+            raise UsageLimitError(
+                f"OpenCode Go usage limit reached: {usage_limit_message}"
+            )
         code = process.returncode if process.returncode is not None else 1
         if stop_reason is None:
             if code == 0:
                 stop_reason = "completed"
             elif steps == 0:
                 stop_reason = "infra_error"
-                error = stderr_text[:1000] or f"opencode exited with code {code}"
+                error = (
+                    stderr_text[:1000]
+                    or last_event_error
+                    or f"opencode exited with code {code}"
+                )
             else:
                 stop_reason = "model_error"
-                error = stderr_text[:1000] or f"opencode exited with code {code}"
+                error = (
+                    stderr_text[:1000]
+                    or last_event_error
+                    or f"opencode exited with code {code}"
+                )
         return OpenCodeRunResult(
             stop_reason=stop_reason,
             steps=steps,
