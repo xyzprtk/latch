@@ -106,6 +106,7 @@ def test_summarize_excludes_dirty_and_separates_infra() -> None:
     assert summary.cost_per_solved_task == (0.08 / 3)
     assert summary.median_steps == 5.0
     assert summary.median_tokens == 250.0
+    assert summary.median_cached_tokens == 0.0
     assert summary.failure_categories == {"tests_fail": 1}
     assert summary.stop_reasons == {"completed": 4}
     assert summary.excluded_dirty == 1
@@ -134,3 +135,40 @@ def test_report_renders_pilot_summary_and_exclusions() -> None:
     assert "Infrastructure errors: 1" in markdown
     assert "Cost per trial" in markdown
     assert render_markdown([]).startswith("# Latch benchmark report")
+
+
+def test_report_compares_pass_and_cost_with_intervals() -> None:
+    base = [_record(f"t{number}", 1, False, cost=0.03) for number in range(6)]
+    better = [
+        _record(f"t{number}", 1, True, cost=0.01, configuration="feature")
+        for number in range(6)
+    ]
+    comparison = paired_comparison(base, better, resamples=300, seed=0)
+    assert comparison is not None
+    assert comparison.mean_difference == 1.0
+    assert comparison.is_real is True
+    assert round(comparison.cost_mean_difference, 6) == -0.02
+    assert comparison.cost_is_real is True
+    markdown = render_markdown(base + better, configurations=["full", "feature"], pilot=False)
+    assert "Configuration comparisons" in markdown
+    assert "Pass diff" in markdown
+    assert "Cost diff" in markdown
+    assert "real difference" in markdown
+    assert "$-0.020000" in markdown
+
+    mixed_full = [
+        _record("t1", 1, False, cost=0.03),
+        _record("t2", 1, True, cost=0.01),
+    ]
+    mixed_feature = [
+        _record("t1", 1, True, cost=0.01, configuration="feature"),
+        _record("t2", 1, False, cost=0.03, configuration="feature"),
+    ]
+    weak = paired_comparison(mixed_full, mixed_feature, resamples=100, seed=0)
+    assert weak is not None
+    assert weak.is_real is False
+    assert weak.cost_is_real is False
+    weak_report = render_markdown(
+        mixed_full + mixed_feature, configurations=["full", "feature"], pilot=False
+    )
+    assert "not measurable at this sample size" in weak_report

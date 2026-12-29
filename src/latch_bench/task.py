@@ -30,6 +30,7 @@ class TaskLimits:
     max_steps: int = 20
     max_cost_usd: float = 0.50
     timeout_s: float = 300.0
+    context_window_tokens: int = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -117,8 +118,14 @@ def load_task(task_dir: Path) -> Task:
         max_steps=int(limits_table.get("max_steps", 20)),
         max_cost_usd=float(limits_table.get("max_cost_usd", 0.50)),
         timeout_s=float(limits_table.get("timeout_s", 300.0)),
+        context_window_tokens=int(limits_table.get("context_window_tokens", 1_000_000)),
     )
-    if limits.max_steps < 1 or limits.max_cost_usd <= 0 or limits.timeout_s <= 0:
+    if (
+        limits.max_steps < 1
+        or limits.max_cost_usd <= 0
+        or limits.timeout_s <= 0
+        or limits.context_window_tokens < 1
+    ):
         raise TaskError(f"Task {task_id} has invalid limits")
 
     protected_table = data.get("protected") or {}

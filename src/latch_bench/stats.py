@@ -35,6 +35,7 @@ class ConfigSummary:
     cost_per_solved_task: float | None
     median_steps: float | None
     median_tokens: float | None
+    median_cached_tokens: float | None
     median_wall_time_s: float | None
     failure_categories: dict[str, int]
     stop_reasons: dict[str, int]
@@ -50,6 +51,10 @@ class PairedComparison:
     ci_low: float
     ci_high: float
     is_real: bool
+    cost_mean_difference: float
+    cost_ci_low: float
+    cost_ci_high: float
+    cost_is_real: bool
 
 
 def _percentile(sorted_values: Sequence[float], fraction: float) -> float:
@@ -100,6 +105,18 @@ def task_pass_rates(records: Sequence[TrialRecord]) -> dict[str, float]:
     }
 
 
+def task_avg_costs(records: Sequence[TrialRecord]) -> dict[str, float]:
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for record in records:
+        if record.status == "complete" and record.passed is not None:
+            grouped[record.task_id].append(record.cost_usd)
+    return {
+        task_id: sum(values) / len(values)
+        for task_id, values in sorted(grouped.items())
+        if values
+    }
+
+
 def paired_comparison(
     records_a: Sequence[TrialRecord],
     records_b: Sequence[TrialRecord],
@@ -113,26 +130,56 @@ def paired_comparison(
     common = sorted(set(rates_a) & set(rates_b))
     if not common:
         return None
+    costs_a = task_avg_costs(records_a)
+    costs_b = task_avg_costs(records_b)
     differences = [rates_b[task_id] - rates_a[task_id] for task_id in common]
+    cost_differences = [
+        costs_b.get(task_id, 0.0) - costs_a.get(task_id, 0.0) for task_id in common
+    ]
     mean_difference = sum(differences) / len(differences)
+    cost_mean_difference = sum(cost_differences) / len(cost_differences)
     rng = random.Random(seed)
-    means: list[float] = []
+    pass_means: list[float] = []
+    cost_means: list[float] = []
     for _ in range(resamples):
-        total = 0.0
+        pass_total = 0.0
+        cost_total = 0.0
         for _ in range(len(differences)):
-            total += differences[rng.randrange(len(differences))]
-        means.append(total / len(differences))
-    means.sort()
+            index = rng.randrange(len(differences))
+            pass_total += differences[index]
+            cost_total += cost_differences[index]
+        pass_means.append(pass_total / len(differences))
+        cost_means.append(cost_total / len(cost_differences))
+    pass_means.sort()
+    cost_means.sort()
     alpha = (1.0 - confidence) / 2.0
-    low = _percentile(means, alpha)
-    high = _percentile(means, 1.0 - alpha)
+    low = _percentile(pass_means, alpha)
+    high = _percentile(pass_means, 1.0 - alpha)
+    cost_low = _percentile(cost_means, alpha)
+    cost_high = _percentile(cost_means, 1.0 - alpha)
     return PairedComparison(
         tasks=len(common),
         mean_difference=mean_difference,
         ci_low=low,
         ci_high=high,
         is_real=low > 0.0 or high < 0.0,
+        cost_mean_difference=cost_mean_difference,
+        cost_ci_low=cost_low,
+        cost_ci_high=cost_high,
+        cost_is_real=cost_low > 0.0 or cost_high < 0.0,
     )
+
+
+def filter_clean(
+    records: Sequence[TrialRecord], configuration: str
+) -> list[TrialRecord]:
+    return [
+        record
+        for record in records
+        if record.configuration == configuration
+        and record.status == "complete"
+        and not record.uncommitted
+    ]
 
 
 def summarize(
@@ -161,6 +208,7 @@ def summarize(
             cost_per_solved_task=None,
             median_steps=None,
             median_tokens=None,
+            median_cached_tokens=None,
             median_wall_time_s=None,
             failure_categories={},
             stop_reasons={},
@@ -217,6 +265,7 @@ def summarize(
     median_tokens = statistics.median(
         item.input_tokens + item.output_tokens for item in clean
     )
+    median_cached_tokens = statistics.median(item.cached_tokens for item in clean)
     median_wall = statistics.median(item.wall_time_s for item in clean)
     return ConfigSummary(
         configuration=configuration,
@@ -230,6 +279,7 @@ def summarize(
         cost_per_solved_task=total_cost / passed_trials if passed_trials else None,
         median_steps=float(median_steps),
         median_tokens=float(median_tokens),
+        median_cached_tokens=float(median_cached_tokens),
         median_wall_time_s=float(median_wall),
         failure_categories=dict(sorted(failure_categories.items())),
         stop_reasons=dict(sorted(stop_reasons.items())),

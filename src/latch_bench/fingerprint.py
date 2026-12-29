@@ -103,6 +103,7 @@ def compute_fingerprint(
     max_output_tokens: int,
     temperature: float | None,
     configuration: str,
+    features: dict[str, Any] | None = None,
     runtime: str = "docker",
     repo_root: Path | None = None,
     image_digest: str | None = None,
@@ -123,6 +124,7 @@ def compute_fingerprint(
         "max_output_tokens": max_output_tokens,
         "temperature": temperature,
         "configuration": configuration,
+        "features": features or {},
         "pyproject": hash_tree(root / "pyproject.toml"),
         **components,
     }

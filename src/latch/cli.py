@@ -9,6 +9,7 @@ from rich.console import Console
 
 from latch.config import (
     DEFAULT_BASE_URL,
+    DEFAULT_CONTEXT_WINDOW_TOKENS,
     DEFAULT_MAX_COST_USD,
     DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_MAX_STEPS,
@@ -22,10 +23,12 @@ from latch.config import (
     default_state_dir,
     read_api_key,
 )
+from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
+from latch.core.events import SessionFinishedEvent, SessionStartedEvent
 from latch.core.limits import Limits
 from latch.core.loop import RunResult, run_loop
-from latch.core.session import SessionStore
+from latch.core.session import SessionStore, SessionStoreError
 from latch.models.base import ModelError, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
 from latch.permissions.policy import PermissionPolicy
@@ -37,6 +40,7 @@ from latch.sandbox.workspace import (
     apply_workspace,
     create_session_workspace,
     diff_workspace,
+    session_paths,
 )
 from latch.tools.files import EditFileTool, ReadFileTool, WriteFileTool
 from latch.tools.registry import ToolRegistry
@@ -152,6 +156,8 @@ async def _run_task(
         streamed = True
         console.print(delta, end="", markup=False, highlight=False)
 
+    snapshot = settings.snapshot()
+    snapshot["source_dir"] = str(source_dir)
     try:
         result = await run_loop(
             log=store,
@@ -168,10 +174,16 @@ async def _run_task(
                 max_cost_usd=settings.max_cost_usd,
                 max_time_s=settings.max_time_s,
             ),
-            config_snapshot=settings.snapshot(),
+            config_snapshot=snapshot,
             max_output_tokens=settings.max_output_tokens,
             temperature=settings.temperature,
             on_text=on_text,
+            context_config=ContextConfig(
+                window_tokens=settings.context_window_tokens,
+                clear_enabled=settings.clearing_enabled,
+                compact_enabled=settings.compaction_enabled,
+            ),
+            doom_loop_enabled=settings.doom_loop_enabled,
         )
     finally:
         await client.aclose()
@@ -218,6 +230,21 @@ def run(
         int,
         typer.Option("--max-output-tokens", min=1, help="Maximum output tokens per reply."),
     ] = DEFAULT_MAX_OUTPUT_TOKENS,
+    context_window: Annotated[
+        int,
+        typer.Option("--context-window", min=1, help="Context window budget in tokens."),
+    ] = DEFAULT_CONTEXT_WINDOW_TOKENS,
+    clearing: Annotated[
+        bool, typer.Option("--clearing/--no-clearing", help="Clear old tool results.")
+    ] = True,
+    compaction: Annotated[
+        bool,
+        typer.Option("--compaction/--no-compaction", help="Summarize old history."),
+    ] = True,
+    doom_loop: Annotated[
+        bool,
+        typer.Option("--doom-loop/--no-doom-loop", help="Detect repeated failing calls."),
+    ] = True,
 ) -> None:
     try:
         api_key = read_api_key()
@@ -236,6 +263,10 @@ def run(
         max_output_tokens=max_output_tokens,
         sandbox_image=image,
         sandbox_runtime=runtime,
+        context_window_tokens=context_window,
+        clearing_enabled=clearing,
+        compaction_enabled=compaction,
+        doom_loop_enabled=doom_loop,
     )
     console = Console(stderr=False)
     try:
@@ -264,6 +295,157 @@ def run(
             typer.echo(f"Could not apply changes: {exc}", err=True)
             raise typer.Exit(code=1) from exc
         console.print(f"Applied {len(applied)} changed paths to {source}")
+    if outcome.result.stop_reason != "completed":
+        typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
+        raise typer.Exit(code=1)
+
+
+async def _resume_task(
+    store: SessionStore,
+    started: SessionStartedEvent,
+    state_dir: Path,
+    api_key: str,
+    console: Console,
+) -> TaskOutcome:
+    config = dict(started.config)
+    paths = session_paths(state_dir, store.session_id)
+    if not paths.workspace.is_dir():
+        raise WorkspaceError(f"Session workspace is missing: {paths.workspace}")
+    paths.artifacts.mkdir(parents=True, exist_ok=True)
+    model = str(config.get("model", DEFAULT_MODEL))
+    image = str(config.get("sandbox_image", DEFAULT_SANDBOX_IMAGE))
+    runtime = str(config.get("sandbox_runtime", DEFAULT_SANDBOX_RUNTIME))
+    max_output_tokens = int(
+        config.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS) or DEFAULT_MAX_OUTPUT_TOKENS
+    )
+    raw_temperature = config.get("temperature")
+    temperature = (
+        float(raw_temperature)
+        if isinstance(raw_temperature, (int, float))
+        else None
+    )
+    sandbox = ContainerSandbox(
+        workspace=paths.workspace,
+        artifacts_dir=paths.artifacts,
+        image=image,
+        runtime=runtime,
+    )
+    await sandbox.start()
+    client = OpenAIChatClient(
+        api_key=api_key,
+        base_url=DEFAULT_BASE_URL,
+        usage_url=DEFAULT_USAGE_URL,
+        timeout_s=60.0,
+    )
+    streamed = False
+
+    def on_text(delta: str) -> None:
+        nonlocal streamed
+        streamed = True
+        console.print(delta, end="", markup=False, highlight=False)
+
+    try:
+        result = await run_loop(
+            log=store,
+            user_task="",
+            model=model,
+            client=client,
+            tools=_registry(),
+            sandbox=sandbox,
+            artifacts_dir=paths.artifacts,
+            permissions=PermissionPolicy.headless(),
+            system_prompt=started.system_prompt,
+            limits=Limits(
+                max_steps=int(config.get("max_steps", DEFAULT_MAX_STEPS)),
+                max_cost_usd=float(config.get("max_cost_usd", DEFAULT_MAX_COST_USD)),
+                max_time_s=float(config.get("max_time_s", DEFAULT_MAX_TIME_S)),
+            ),
+            config_snapshot=config,
+            max_output_tokens=max_output_tokens,
+            temperature=temperature,
+            on_text=on_text,
+            resume=True,
+            context_config=ContextConfig(
+                window_tokens=int(
+                    config.get("context_window_tokens", DEFAULT_CONTEXT_WINDOW_TOKENS)
+                ),
+                clear_enabled=bool(config.get("clearing_enabled", True)),
+                compact_enabled=bool(config.get("compaction_enabled", True)),
+            ),
+            doom_loop_enabled=bool(config.get("doom_loop_enabled", True)),
+        )
+    finally:
+        await client.aclose()
+        await sandbox.close()
+    if streamed:
+        console.print()
+    source_raw = config.get("source_dir")
+    if isinstance(source_raw, str) and Path(source_raw).is_dir():
+        patch, changed = diff_workspace(paths, Path(source_raw))
+    else:
+        patch, changed = "", []
+    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+
+
+@app.command()
+def resume(
+    session_id: Annotated[str, typer.Argument(help="Session id to resume.")],
+    state_dir: Annotated[
+        Path | None,
+        typer.Option("--state-dir", help="Where the SQLite database and sessions live."),
+    ] = None,
+    apply_changes: Annotated[
+        bool,
+        typer.Option("--apply", help="Apply the session's changes back to the source."),
+    ] = False,
+) -> None:
+    state = (state_dir or default_state_dir()).resolve()
+    try:
+        store = SessionStore(state / "latch.db", session_id=session_id)
+        events = store.events()
+    except (SessionStoreError, OSError) as exc:
+        typer.echo(f"Could not open session: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if not events:
+        typer.echo(f"No session found with id {session_id!r}", err=True)
+        raise typer.Exit(code=1)
+    started = next(
+        (event for event in events if isinstance(event, SessionStartedEvent)),
+        None,
+    )
+    if started is None:
+        typer.echo("Session log has no session_started event.", err=True)
+        raise typer.Exit(code=1)
+    finished = [event for event in events if isinstance(event, SessionFinishedEvent)]
+    if finished and finished[-1].stop_reason == "completed":
+        typer.echo("Session already completed.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        api_key = read_api_key()
+    except ConfigError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    console = Console(stderr=False)
+    try:
+        outcome = asyncio.run(_resume_task(store, started, state, api_key, console))
+    except UsageLimitError as exc:
+        typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    except (WorkspaceError, SandboxError, ModelError) as exc:
+        typer.echo(f"Latch error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _display_outcome(console, outcome)
+    if apply_changes:
+        source_raw = started.config.get("source_dir")
+        if not isinstance(source_raw, str):
+            typer.echo("Session has no recorded source directory to apply to.", err=True)
+            raise typer.Exit(code=1)
+        try:
+            applied = apply_workspace(outcome.paths, Path(source_raw))
+        except WorkspaceError as exc:
+            typer.echo(f"Could not apply changes: {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+        console.print(f"Applied {len(applied)} changed paths to {source_raw}")
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
         raise typer.Exit(code=1)
@@ -310,6 +492,28 @@ def eval_run(
     max_output_tokens: Annotated[
         int, typer.Option("--max-output-tokens", min=1)
     ] = DEFAULT_MAX_OUTPUT_TOKENS,
+    label: Annotated[
+        str | None,
+        typer.Option("--label", help="Name for this configuration in reports."),
+    ] = None,
+    clearing: Annotated[
+        bool, typer.Option("--clearing/--no-clearing", help="Clear old tool results.")
+    ] = True,
+    compaction: Annotated[
+        bool,
+        typer.Option("--compaction/--no-compaction", help="Summarize old history."),
+    ] = True,
+    doom_loop: Annotated[
+        bool,
+        typer.Option("--doom-loop/--no-doom-loop", help="Detect repeated failing calls."),
+    ] = True,
+    cache_hygiene: Annotated[
+        bool,
+        typer.Option(
+            "--cache-hygiene/--no-cache-hygiene",
+            help="Keep a stable session id for prompt caching.",
+        ),
+    ] = True,
     tasks_dir: Annotated[
         Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
     ] = Path("bench/tasks"),
@@ -352,6 +556,11 @@ def eval_run(
             concurrency=concurrency,
             runtime=runtime,
             max_output_tokens=max_output_tokens,
+            label=label,
+            clearing_enabled=clearing,
+            compaction_enabled=compaction,
+            doom_loop_enabled=doom_loop,
+            cache_hygiene=cache_hygiene,
         ),
         results_path=results,
         state_dir=state_dir or default_state_dir(),
