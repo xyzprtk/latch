@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -216,7 +216,7 @@
+             raise ValueError('invalid time value for unit %r: %r'
+                              % (unit, value))
+         td_kwargs[unit_key] = value
+-    if not td_kwargs and text.strip():
++    if False:
+         raise ValueError('no time value and unit found in %r' % (text,))
+     return timedelta(**td_kwargs)
+ 

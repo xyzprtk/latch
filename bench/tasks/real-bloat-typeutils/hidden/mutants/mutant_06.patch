@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -125,7 +125,7 @@
+     False
+     """
+     try:
+-        return _issubclass(subclass, baseclass)
++        return not _issubclass(subclass, baseclass)
+     except TypeError:
+         return False
+ 

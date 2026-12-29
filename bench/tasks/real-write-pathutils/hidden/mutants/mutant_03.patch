@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -117,7 +117,7 @@
+         orig_ext = '' if len(parts) == 1 else '.' + parts[1]
+     else:
+         # The last dot defines the extension
+-        orig_base, orig_ext = splitext(fname)
++        orig_ext, orig_base = splitext(fname)
+     # Replace parts with specified augmentations
+     if dpath is None:
+         dpath = orig_dpath

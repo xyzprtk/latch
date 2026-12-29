@@ -1,0 +1,11 @@
+--- a/labels.py
++++ b/labels.py
+@@ -12,7 +12,7 @@
+     if len(text) <= width:
+         return text
+     if width <= 3:
+-        return text[:width]
++        return text[: width - 1]
+     head = (width - 3) // 2
+     tail = width - 3 - head
+     return text[:head] + "..." + text[-tail:]

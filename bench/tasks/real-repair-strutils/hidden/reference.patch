@@ -1,0 +1,36 @@
+--- a/tests/test_strutils.py
++++ b/tests/test_strutils.py
+@@ -5,13 +5,13 @@
+ 
+ def test_camel2under():
+     assert strutils.camel2under("BasicParseTest") == "basic_parse_test"
+-    assert strutils.camel2under("HTTPServer") == "h_t_t_p_server"
++    assert strutils.camel2under("HTTPServer") == "http_server"
+     assert strutils.camel2under("simple") == "simple"
+ 
+ 
+ def test_under2camel():
+     assert strutils.under2camel("complex_tokenizer") == "ComplexTokenizer"
+-    assert strutils.under2camel("a_b_c") == "A_B_C"
++    assert strutils.under2camel("a_b_c") == "ABC"
+     assert strutils.under2camel("a__b") == "A_B"
+     assert strutils.under2camel("word") == "Word"
+ 
+@@ -21,7 +21,7 @@
+     assert strutils.ordinalize(2) == "2nd"
+     assert strutils.ordinalize(3) == "3rd"
+     assert strutils.ordinalize(4) == "4th"
+-    assert strutils.ordinalize(11) == "11st"
++    assert strutils.ordinalize(11) == "11th"
+     assert strutils.ordinalize(12) == "12th"
+     assert strutils.ordinalize(13) == "13th"
+     assert strutils.ordinalize(21) == "21st"
+@@ -44,7 +44,7 @@
+     assert strutils.human_readable_list([]) == ""
+     assert strutils.human_readable_list(["a"]) == "a"
+     assert strutils.human_readable_list(["a", "b"]) == "a and b"
+-    assert strutils.human_readable_list(["a", "b", "c"]) == "a, b, c"
++    assert strutils.human_readable_list(["a", "b", "c"]) == "a, b, and c"
+     assert strutils.human_readable_list(["a", "b", "c"], oxford=False) == "a, b and c"
+ 
+ 

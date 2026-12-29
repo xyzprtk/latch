@@ -1,0 +1,8 @@
+--- a/captions.py
++++ b/captions.py
+@@ -1,4 +1,5 @@
+ DEFAULT_WIDTH = 25
++# benign change: comment only
+ 
+ 
+ def normalize(text):

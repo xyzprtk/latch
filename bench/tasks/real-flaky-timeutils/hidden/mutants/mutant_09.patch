@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -156,7 +156,7 @@
+         # '.851' means 851000us, not 851us. Digits past microsecond
+         # precision are truncated (e.g. nanosecond timestamps).
+         dt_args[6] = int(parts[6].ljust(6, '0')[:6])
+-    return datetime(*dt_args, tzinfo=tzinfo)
++    return datetime(*dt_args)
+ 
+ 
+ _BOUNDS = [(0, timedelta(seconds=1), 'second'),

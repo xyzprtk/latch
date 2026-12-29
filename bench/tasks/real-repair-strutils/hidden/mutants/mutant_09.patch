@@ -1,0 +1,11 @@
+--- a/strutils.py
++++ b/strutils.py
+@@ -1330,7 +1330,7 @@
+         str: The human readable string.
+     """
+     if not items:
+-        return ''
++        return 'none'
+ 
+     delimiter = delimiter and delimiter.strip() + ' '
+     conjunction = conjunction.strip()

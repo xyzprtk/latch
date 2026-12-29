@@ -1,0 +1,11 @@
+--- a/billing.py
++++ b/billing.py
+@@ -35,7 +35,7 @@
+         return "negative"
+     if amount == 0:
+         return "zero"
+-    if amount >= DEFAULT_LIMIT:
++    if amount > DEFAULT_LIMIT:
+         return "large"
+     return "small"
+ 

@@ -1,0 +1,11 @@
+--- a/flags.py
++++ b/flags.py
+@@ -17,7 +17,7 @@
+ def parse_tags(text):
+     tags = set()
+     for part in text.split(","):
+-        tag = part.strip().lower()
++        tag = part.strip().upper()
+         if tag:
+             tags.add(tag)
+     return tags

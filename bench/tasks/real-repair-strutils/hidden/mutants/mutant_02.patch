@@ -1,0 +1,11 @@
+--- a/strutils.py
++++ b/strutils.py
+@@ -73,7 +73,7 @@
+     >>> camel2under('BasicParseTest')
+     'basic_parse_test'
+     """
+-    return _camel2under_re.sub(r'_\1', camel_string).lower()
++    return _camel2under_re.sub(r'_\1', camel_string).upper()
+ 
+ 
+ def under2camel(under_string):

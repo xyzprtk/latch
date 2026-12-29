@@ -1,0 +1,8 @@
+--- a/options.py
++++ b/options.py
+@@ -1,4 +1,5 @@
+ DEFAULT_PREFIX = "opt_"
++# benign change: comment only
+ 
+ 
+ def parse_pair(text):

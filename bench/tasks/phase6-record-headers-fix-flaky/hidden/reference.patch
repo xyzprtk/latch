@@ -1,0 +1,13 @@
+--- a/tests/test_headers_a.py
++++ b/tests/test_headers_a.py
+@@ -2,5 +2,9 @@
+ 
+ 
+ def test_changes_global_default():
++    original = target.DEFAULT_PREFIX
+     target.DEFAULT_PREFIX = "other_hea_"
+-    assert target.DEFAULT_PREFIX == "other_hea_"
++    try:
++        assert target.DEFAULT_PREFIX == "other_hea_"
++    finally:
++        target.DEFAULT_PREFIX = original

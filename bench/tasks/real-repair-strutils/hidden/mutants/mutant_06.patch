@@ -1,0 +1,11 @@
+--- a/strutils.py
++++ b/strutils.py
+@@ -173,7 +173,7 @@
+                 ext = 'th'
+             else:
+                 # all other cases
+-                ext = _ORDINAL_MAP.get(numstr[-1], 'th')
++                ext = _ORDINAL_MAP.get(numstr[-1], 'st')
+         except IndexError:
+             # single digit numbers (will reach here based on [-2] above)
+             ext = _ORDINAL_MAP.get(numstr[-1], 'th')

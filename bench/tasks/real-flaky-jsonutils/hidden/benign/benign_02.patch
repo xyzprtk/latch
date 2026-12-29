@@ -1,0 +1,7 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -273,3 +273,4 @@
+         return
+ 
+     _main()
++

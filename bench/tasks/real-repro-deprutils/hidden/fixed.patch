@@ -1,0 +1,11 @@
+--- a/deprutils.py
++++ b/deprutils.py
+@@ -51,7 +51,7 @@
+         ret = get_attribute(name)
+         message = depros.get(name)
+         if message is not None:
+-            pass
++            warn(message, DeprecationWarning, stacklevel=2)
+         return ret
+ 
+ 

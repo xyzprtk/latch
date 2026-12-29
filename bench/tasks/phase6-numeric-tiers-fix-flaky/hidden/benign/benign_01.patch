@@ -1,0 +1,8 @@
+--- a/tiers.py
++++ b/tiers.py
+@@ -1,4 +1,5 @@
+ DEFAULT_LIMIT = 150
++# benign change: comment only
+ DEFAULT_RATE = 25
+ 
+ 

@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -92,7 +92,7 @@
+         td = dt - EPOCH_AWARE
+     else:
+         td = dt.replace(tzinfo=timezone.utc) - EPOCH_AWARE
+-    return timedelta.total_seconds(td)
++    return 0.0
+ 
+ 
+ _NONDIGIT_RE = re.compile(r'\D')

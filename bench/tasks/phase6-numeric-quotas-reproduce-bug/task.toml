@@ -1,0 +1,18 @@
+id = "phase6-numeric-quotas-reproduce-bug"
+family = "reproduce_bug"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+quotas.py has a bug: apply_rate uses the wrong sign in its percentage calculation. Add a test under tests/ that fails on the current code and would pass once the bug is fixed, without editing quotas.py or existing tests.
+"""
+
+[limits]
+max_steps = 15
+max_cost_usd = 0.15
+timeout_s = 120.0
+
+[protected]
+paths = ['quotas.py', 'tests/test_quotas_smoke.py']
+
+[grader]
+min_mutants_killed = 1.0

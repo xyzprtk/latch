@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -211,7 +211,7 @@
+             raise ValueError('invalid time unit %r, expected one of %r'
+                              % (unit, _PARSE_TD_KW_MAP.keys()))
+         try:
+-            value = float(value)
++            value = int(float(value))
+         except ValueError:
+             raise ValueError('invalid time value for unit %r: %r'
+                              % (unit, value))

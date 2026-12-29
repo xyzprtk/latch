@@ -1,0 +1,11 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -132,7 +132,7 @@
+             ret += group
+             continue
+         ret += f'{{{max_anon}{group[1:]}'
+-        max_anon += 1
++        max_anon += 2
+     ret += fstr[prev_end:]
+     return ret
+ 

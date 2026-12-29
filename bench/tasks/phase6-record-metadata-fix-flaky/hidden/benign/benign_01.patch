@@ -1,0 +1,8 @@
+--- a/metadata.py
++++ b/metadata.py
+@@ -1,4 +1,5 @@
+ DEFAULT_PREFIX = "met_"
++# benign change: comment only
+ 
+ 
+ def parse_pair(text):

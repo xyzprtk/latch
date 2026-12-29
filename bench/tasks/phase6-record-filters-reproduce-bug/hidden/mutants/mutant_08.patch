@@ -1,0 +1,11 @@
+--- a/filters.py
++++ b/filters.py
+@@ -30,7 +30,7 @@
+ def format_tags(tags, upper=False):
+     ordered = sorted(tags, key=lambda item: item.lower())
+     if upper:
+-        ordered = [item.upper() for item in ordered]
++        ordered = [item.lower() for item in ordered]
+     return ",".join(ordered)
+ 
+ 

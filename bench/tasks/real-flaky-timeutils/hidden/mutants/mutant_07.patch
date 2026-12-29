@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -155,7 +155,7 @@
+         # fractional-second digits are not microseconds until scaled:
+         # '.851' means 851000us, not 851us. Digits past microsecond
+         # precision are truncated (e.g. nanosecond timestamps).
+-        dt_args[6] = int(parts[6].ljust(6, '0')[:6])
++        dt_args[6] = int(parts[6][:6])
+     return datetime(*dt_args, tzinfo=tzinfo)
+ 
+ 

@@ -1,0 +1,11 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -167,7 +167,7 @@
+     def _add_arg(argname, type_char='s'):
+         if argname not in _dedup:
+             _dedup.add(argname)
+-            argtype = _TYPE_MAP.get(type_char, str)  # TODO: unicode
++            argtype = _TYPE_MAP.get(type_char, int)  # TODO: unicode
+             try:
+                 fargs.append((int(argname), argtype))
+             except ValueError:

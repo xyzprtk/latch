@@ -1,0 +1,7 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -664,3 +664,4 @@
+ Central = USTimeZone(-6, "Central",  "CST", "CDT")
+ Mountain = USTimeZone(-7, "Mountain", "MST", "MDT")
+ Pacific = USTimeZone(-8, "Pacific",  "PST", "PDT")
++

@@ -1,0 +1,11 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -92,7 +92,7 @@
+     empty_line = '' if (decode or is_text) else b''
+ 
+     if preseek:
+-        file_obj.seek(0, os.SEEK_END)
++        file_obj.seek(0, os.SEEK_SET)
+     buff = empty
+     cur_pos = file_obj.tell()
+     while 0 < cur_pos:

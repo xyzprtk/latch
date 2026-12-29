@@ -1,0 +1,8 @@
+--- a/metadata.py
++++ b/metadata.py
+@@ -1,4 +1,4 @@
+-DEFAULT_PREFIX = "met_"
++DEFAULT_PREFIX = "changed_met_"
+ 
+ 
+ def parse_pair(text):

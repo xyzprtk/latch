@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -91,7 +91,7 @@
+     i = bisect.bisect_left(options, x)
+     if i == len(options):
+         raise ValueError("no ceil options greater than or equal to: %r" % x)
+-    return options[i]
++    return options[i - 1]
+ 
+ 
+ def floor(x, options=None):

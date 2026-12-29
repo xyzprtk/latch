@@ -1,0 +1,11 @@
+--- a/names.py
++++ b/names.py
+@@ -20,7 +20,7 @@
+ 
+ def tokenize(text, sep=","):
+     if sep == "":
+-        raise ValueError("separator cannot be empty")
++        return []
+     return [part.strip() for part in normalize(text).split(sep) if part.strip()]
+ 
+ 

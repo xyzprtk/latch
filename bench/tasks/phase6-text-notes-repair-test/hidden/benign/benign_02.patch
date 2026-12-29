@@ -1,0 +1,7 @@
+--- a/notes.py
++++ b/notes.py
+@@ -32,3 +32,4 @@
+ def word_count(text):
+     tokens = tokenize(text)
+     return {"tokens": len(tokens), "unique": len(set(tokens))}
++

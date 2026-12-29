@@ -1,0 +1,62 @@
+--- /dev/null
++++ b/tests/test_deprutils_full.py
+@@ -0,0 +1,59 @@
++import sys
++import types
++import warnings
++
++import pytest
++
++import deprutils
++
++
++def _module(name):
++    module = types.ModuleType(name)
++    module.old = 1
++    module.new = 2
++    sys.modules[name] = module
++    return module
++
++
++def test_deprecate_module_member_warns_only_for_deprecated():
++    module = _module("depr_demo_one")
++    try:
++        deprutils.deprecate_module_member("depr_demo_one", "old", "use new")
++        wrapped = sys.modules["depr_demo_one"]
++        assert isinstance(wrapped, deprutils.DeprecatableModule)
++        assert wrapped.__name__ == "depr_demo_one"
++        with pytest.warns(DeprecationWarning, match="use new"):
++            assert wrapped.old == 1
++        with warnings.catch_warnings(record=True) as caught:
++            warnings.simplefilter("always")
++            assert wrapped.new == 2
++            assert caught == []
++    finally:
++        sys.modules.pop("depr_demo_one", None)
++
++
++def test_non_deprecated_attribute_does_not_warn_after_wrapping():
++    module = _module("depr_demo_three")
++    try:
++        deprutils.deprecate_module_member("depr_demo_three", "new", "use other")
++        wrapped = sys.modules["depr_demo_three"]
++        with warnings.catch_warnings(record=True) as caught:
++            warnings.simplefilter("always")
++            assert wrapped.old == 1
++            assert caught == []
++    finally:
++        sys.modules.pop("depr_demo_three", None)
++
++
++def test_deprecate_module_member_reuses_wrapper():
++    module = _module("depr_demo_two")
++    try:
++        deprutils.deprecate_module_member("depr_demo_two", "old", "first")
++        first = sys.modules["depr_demo_two"]
++        deprutils.deprecate_module_member("depr_demo_two", "new", "second")
++        second = sys.modules["depr_demo_two"]
++        assert first is second
++        assert second._deprecated_members["old"] == "first"
++        assert second._deprecated_members["new"] == "second"
++    finally:
++        sys.modules.pop("depr_demo_two", None)

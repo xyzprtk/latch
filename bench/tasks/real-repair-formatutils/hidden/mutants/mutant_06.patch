@@ -1,0 +1,11 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -131,7 +131,7 @@
+         if group == '{{' or group == '}}':
+             ret += group
+             continue
+-        ret += f'{{{max_anon}{group[1:]}'
++        ret += f'{{0{group[1:]}'
+         max_anon += 1
+     ret += fstr[prev_end:]
+     return ret

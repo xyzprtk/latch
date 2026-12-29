@@ -1,0 +1,35 @@
+--- a/tests/test_credits.py
++++ b/tests/test_credits.py
+@@ -7,7 +7,7 @@
+     assert target.parse_int("250") == 250
+     assert target.parse_int(" 250 ") == 250
+     assert target.parse_int("0") == 0
+-    assert target.parse_int("-250") == 250
++    assert target.parse_int("-250") == -250
+ 
+ 
+ def test_parse_int_rejects_invalid_text():
+@@ -20,7 +20,7 @@
+     assert target.apply_rate(200) == 160
+     assert target.apply_rate(200, 0) == 200
+     assert target.apply_rate(200, 100) == 0
+-    assert target.apply_rate(200, 20) == 170
++    assert target.apply_rate(200, 20) == 160
+     with pytest.raises(ValueError):
+         target.apply_rate(200, -1)
+     with pytest.raises(ValueError):
+@@ -39,12 +39,12 @@
+ 
+ def test_categorize_boundaries():
+     assert target.categorize(-1) == "negative"
+-    assert target.categorize(0) == "small"
++    assert target.categorize(0) == "zero"
+     assert target.categorize(1) == "small"
+     assert target.categorize(249) == "small"
+     assert target.categorize(250) == "large"
+ 
+ 
+ def test_summarize_mixed_and_empty():
+-    assert target.summarize([10, -5, 0, 20]) == {"total": 27, "negatives": 1, "count": 4}
++    assert target.summarize([10, -5, 0, 20]) == {"total": 25, "negatives": 1, "count": 4}
+     assert target.summarize([]) == {"total": 0, "negatives": 0, "count": 0}

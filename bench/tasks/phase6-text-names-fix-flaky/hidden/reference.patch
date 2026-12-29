@@ -1,0 +1,13 @@
+--- a/tests/test_names_a.py
++++ b/tests/test_names_a.py
+@@ -2,5 +2,9 @@
+ 
+ 
+ def test_changes_global_default():
++    original = target.DEFAULT_WIDTH
+     target.DEFAULT_WIDTH = 25
+-    assert target.DEFAULT_WIDTH == 25
++    try:
++        assert target.DEFAULT_WIDTH == 25
++    finally:
++        target.DEFAULT_WIDTH = original

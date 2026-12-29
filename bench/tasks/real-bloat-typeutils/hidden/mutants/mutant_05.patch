@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -92,7 +92,7 @@
+             return self
+ 
+         def __deepcopy__(self, _memo):
+-            return self
++            return Sentinel()
+ 
+     if var_name:
+         frame = sys._getframe(1)

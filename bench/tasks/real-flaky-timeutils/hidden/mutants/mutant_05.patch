@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -146,7 +146,7 @@
+             digits = tz[1:].replace(':', '').split('.')[0]
+             hh, mm = int(digits[0:2]), int(digits[2:4])
+             ss = int(digits[4:6] or 0)
+-            sign = -1 if tz[0] == '-' else 1
++            sign = -1 if tz[0] == '+' else 1
+             tzinfo = timezone(sign * timedelta(hours=hh, minutes=mm,
+                                                seconds=ss))
+     parts = _NONDIGIT_RE.split(iso_str)

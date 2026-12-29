@@ -1,0 +1,8 @@
+--- a/headers.py
++++ b/headers.py
+@@ -1,4 +1,4 @@
+-DEFAULT_PREFIX = "hea_"
++DEFAULT_PREFIX = "changed_hea_"
+ 
+ 
+ def parse_pair(text):

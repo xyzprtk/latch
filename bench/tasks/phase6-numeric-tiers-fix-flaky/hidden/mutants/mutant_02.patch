@@ -1,0 +1,11 @@
+--- a/tiers.py
++++ b/tiers.py
+@@ -10,7 +10,7 @@
+     digits = cleaned[1:] if negative else cleaned
+     if not digits or not digits.isdigit():
+         raise ValueError("invalid number")
+-    value = int(digits)
++    value = int(digits) + 1
+     return -value if negative else value
+ 
+ 

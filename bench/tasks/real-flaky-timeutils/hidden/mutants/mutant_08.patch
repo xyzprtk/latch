@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -151,7 +151,7 @@
+                                                seconds=ss))
+     parts = _NONDIGIT_RE.split(iso_str)
+     dt_args = [int(p) for p in parts]
+-    if len(parts) > 6:
++    if len(parts) > 8:
+         # fractional-second digits are not microseconds until scaled:
+         # '.851' means 851000us, not 851us. Digits past microsecond
+         # precision are truncated (e.g. nanosecond timestamps).

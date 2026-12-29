@@ -1,0 +1,11 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -106,7 +106,7 @@
+         # until the start of the file, the first line may be partial
+         if cur_pos and (len(lines) < 2 or lines[0] == empty):
+             continue
+-        if buff[-1:] == newline:
++        if False:
+             yield empty_line
+         for line in reversed(lines[1:] if cur_pos else lines):
+             yield line.decode(encoding) if decode else line
