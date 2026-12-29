@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +62,7 @@ def _invoke(
     args: list[str],
     *,
     api_key: str = "test-key",
+    input_text: str = "y\n",
 ):  # type: ignore[no-untyped-def]
     runner = CliRunner()
     return runner.invoke(
@@ -75,6 +77,7 @@ def _invoke(
             *args,
         ],
         env={"OPENCODE_API_KEY": api_key},
+        input=input_text,
     )
 
 
@@ -199,6 +202,7 @@ def test_cli_eval_report_prints_and_writes_markdown(tmp_path: Path) -> None:
     results = tmp_path / "trials.jsonl"
     results.write_text(record.model_dump_json() + "\n", encoding="utf-8")
     output = tmp_path / "report.md"
+    html_output = tmp_path / "report.html"
     runner = CliRunner()
     result = runner.invoke(
         cli.app,
@@ -211,6 +215,8 @@ def test_cli_eval_report_prints_and_writes_markdown(tmp_path: Path) -> None:
             "full",
             "--output",
             str(output),
+            "--html",
+            str(html_output),
         ],
     )
     assert result.exit_code == 0, result.output
@@ -218,6 +224,11 @@ def test_cli_eval_report_prints_and_writes_markdown(tmp_path: Path) -> None:
     assert "demo-task" in result.output
     assert output.exists()
     assert "Pass rate:" in output.read_text(encoding="utf-8")
+    assert html_output.exists()
+    html_text = html_output.read_text(encoding="utf-8")
+    assert html_text.startswith("<!doctype html>")
+    assert "demo-task" in html_text
+    assert "Trace events are not available" in html_text
 
 
 def test_cli_resume_uses_same_workspace_and_new_container(
@@ -286,3 +297,308 @@ def test_cli_resume_uses_same_workspace_and_new_container(
     )
     assert again.exit_code == 1
     assert "Session already completed." in again.output
+
+
+def test_cli_first_run_confirmation_is_required_once_per_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    FakeClient.replies = [ScriptedReply(text="ok")]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    runner = CliRunner()
+    args = [
+        "run",
+        "say hello",
+        "--path",
+        str(source),
+        "--state-dir",
+        str(tmp_path / "state"),
+    ]
+    denied = runner.invoke(cli.app, args, env={"OPENCODE_API_KEY": "k"}, input="n\n")
+    assert denied.exit_code == 1
+    assert "First run for" in denied.output
+    assert str(source.resolve()) in denied.output
+    assert not (tmp_path / "state" / "latch.db").exists()
+
+    FakeClient.replies = [ScriptedReply(text="ok")]
+    accepted = runner.invoke(cli.app, args, env={"OPENCODE_API_KEY": "k"}, input="y\n")
+    assert accepted.exit_code == 0, accepted.output
+    confirmations = tmp_path / "state" / "confirmed_directories.json"
+    assert str(source.resolve()) in confirmations.read_text(encoding="utf-8")
+
+    FakeClient.replies = [ScriptedReply(text="ok again")]
+    second = runner.invoke(cli.app, args, env={"OPENCODE_API_KEY": "k"}, input="")
+    assert second.exit_code == 0, second.output
+    assert "First run for" not in second.output
+
+
+def test_cli_loads_model_from_config_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    config_home = tmp_path / "config"
+    (config_home / "latch").mkdir(parents=True)
+    (config_home / "latch" / "config.toml").write_text(
+        'model = "glm-5.3-flash"\nmax_steps = 2\n', encoding="utf-8"
+    )
+    FakeClient.replies = [ScriptedReply(text="configured")]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "run",
+            "say hello",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        env={"OPENCODE_API_KEY": "k", "XDG_CONFIG_HOME": str(config_home)},
+        input="y\n",
+    )
+    assert result.exit_code == 0, result.output
+    conn = sqlite3.connect(tmp_path / "state" / "latch.db")
+    payload = conn.execute(
+        "SELECT payload FROM events WHERE event_type = 'session_started'"
+    ).fetchone()[0]
+    conn.close()
+    import json
+
+    assert json.loads(payload)["config"]["model"] == "glm-5.3-flash"
+    assert "configured" in result.output
+
+
+def test_cli_trace_prints_timeline_and_missing_session_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    FakeClient.replies = [ScriptedReply(text="hello trace")]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    result = _invoke(tmp_path, source, [])
+    assert result.exit_code == 0, result.output
+    conn = sqlite3.connect(tmp_path / "state" / "latch.db")
+    session_id = conn.execute("SELECT DISTINCT session_id FROM events").fetchone()[0]
+    conn.close()
+    runner = CliRunner()
+    traced = runner.invoke(
+        cli.app,
+        ["trace", session_id, "--state-dir", str(tmp_path / "state")],
+    )
+    assert traced.exit_code == 0, traced.output
+    assert f"Session {session_id}" in traced.output
+    assert "step 1" in traced.output
+    assert "in=" in traced.output and "cost=$" in traced.output
+    assert "Summary: stop=completed" in traced.output
+
+    missing = runner.invoke(
+        cli.app,
+        ["trace", "nope", "--state-dir", str(tmp_path / "state")],
+    )
+    assert missing.exit_code == 1
+    assert "No session found" in missing.output
+
+
+def test_cli_chat_streams_replies_shows_diff_and_applies_after_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    FakeClient.replies = [
+        ScriptedReply(
+            tool_calls=[
+                tool_call(
+                    "write_file",
+                    {"path": "new.txt", "content": "created\n"},
+                    call_id="c1",
+                )
+            ],
+            finish_reason="tool_calls",
+        ),
+        ScriptedReply(text="chat finished"),
+    ]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "chat",
+            "create a file",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        env={"OPENCODE_API_KEY": "k"},
+        input="y\na\ny\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "chat finished" in result.output
+    assert "Permission required for tool write_file" in result.output
+    assert "Always-allow pattern:" in result.output
+    assert "new.txt" in result.output
+    assert "Applied 1 changed paths" in result.output
+    assert (source / "new.txt").read_text(encoding="utf-8") == "created\n"
+    saved = tmp_path / "state" / "permissions.json"
+    assert saved.exists()
+    assert '"tool": "write_file"' in saved.read_text(encoding="utf-8")
+    assert '"outcome": "allow"' in saved.read_text(encoding="utf-8")
+
+    FakeClient.replies = [ScriptedReply(text="second chat")]
+    second = runner.invoke(
+        cli.app,
+        [
+            "chat",
+            "again",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        env={"OPENCODE_API_KEY": "k"},
+        input="",
+    )
+    assert second.exit_code == 0, second.output
+    assert "Saved permission rules:" in second.output
+    assert "allow:write_file" in second.output
+    assert "second chat" in second.output
+
+
+def test_cli_chat_does_not_apply_when_user_declines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    FakeClient.replies = [
+        ScriptedReply(
+            tool_calls=[
+                tool_call(
+                    "write_file",
+                    {"path": "new.txt", "content": "created\n"},
+                    call_id="c1",
+                )
+            ],
+            finish_reason="tool_calls",
+        ),
+        ScriptedReply(text="finished"),
+    ]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "chat",
+            "create a file",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        env={"OPENCODE_API_KEY": "k"},
+        input="y\ny\nn\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "Changes kept in session copy" in result.output
+    assert not (source / "new.txt").exists()
+    state = tmp_path / "state"
+    workspaces = list((state / "sessions").glob("*/workspace/new.txt"))
+    assert len(workspaces) == 1
+    assert workspaces[0].read_text(encoding="utf-8") == "created\n"
+
+
+class QueuedFakeClient:
+    items: list[object] = []
+    kwargs_seen: list[dict[str, Any]] = []
+
+    def __init__(self, **kwargs: Any) -> None:
+        type(self).kwargs_seen.append(kwargs)
+        item = type(self).items.pop(0)
+        self._inner = ScriptedModel([item])
+
+    def complete(self, request):  # type: ignore[no-untyped-def]
+        return self._inner.complete(request)
+
+    async def aclose(self) -> None:
+        return None
+
+
+def test_cli_chat_supports_multiple_turns_in_one_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    QueuedFakeClient.items = [
+        ScriptedReply(text="first reply"),
+        ScriptedReply(text="second reply"),
+    ]
+    monkeypatch.setattr(cli, "OpenAIChatClient", QueuedFakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "chat",
+            "first question",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        env={"OPENCODE_API_KEY": "k"},
+        input="y\nsecond question\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "first reply" in result.output
+    assert "second reply" in result.output
+    conn = sqlite3.connect(tmp_path / "state" / "latch.db")
+    session_ids = [row[0] for row in conn.execute("SELECT DISTINCT session_id FROM events")]
+    users = [
+        json.loads(row[0])["text"]
+        for row in conn.execute(
+            "SELECT payload FROM events WHERE event_type = 'user_message' ORDER BY seq"
+        )
+    ]
+    conn.close()
+    assert len(session_ids) == 1
+    assert users == ["first question", "second question"]
+
+
+def test_cli_chat_survives_cancelled_turn_and_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    QueuedFakeClient.items = [KeyboardInterrupt(), ScriptedReply(text="recovered")]
+    monkeypatch.setattr(cli, "OpenAIChatClient", QueuedFakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    runner = CliRunner()
+    result = runner.invoke(
+        cli.app,
+        [
+            "chat",
+            "first question",
+            "--path",
+            str(source),
+            "--state-dir",
+            str(tmp_path / "state"),
+        ],
+        env={"OPENCODE_API_KEY": "k"},
+        input="y\ntry again\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert "Cancelled current turn. Session kept." in result.output
+    assert "recovered" in result.output
