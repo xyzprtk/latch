@@ -25,7 +25,7 @@
 +    assert pathutils.shrinkuser(home) == "~"
 +    assert pathutils.shrinkuser(home + "/a/b") == "~/a/b"
 +    assert pathutils.shrinkuser(home + "/a/b", "$HOME") == "$HOME/a/b"
-+    assert pathutils.shrinkuser("/tmp/somewhere") == "/tmp/somewhere"
++    assert pathutils.shrinkuser("/latch-outside-path") == "/latch-outside-path"
 +
 +
 +def test_expandpath_variables_and_tilde(monkeypatch):
