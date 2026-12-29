@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -46,7 +46,7 @@
+     result = []
+     for entry in entries:
+         label = entry.label.strip()
+-        if entry.cents == 0 or not label:
++        if entry.cents == 0:
+             continue
+         base = Entry(day=entry.day, label=label, cents=entry.cents, category="")
+         result.append(

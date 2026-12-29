@@ -1,0 +1,11 @@
+--- a/tests/test_ledger.py
++++ b/tests/test_ledger.py
+@@ -161,7 +161,7 @@
+     assert monthly_totals([]) == {}
+ 
+ 
+-def test_budget_status_compares_spending_to_limit():
++def test_budget_status_compares_spending_to_limit():  # benign change
+     under = [Entry("2024-01-01", "Food", -500, "expense")]
+     at_limit = [Entry("2024-01-01", "Food", -1000, "expense")]
+     over = [

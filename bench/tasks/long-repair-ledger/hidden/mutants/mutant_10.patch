@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -98,7 +98,7 @@
+ def monthly_totals(entries: list[Entry]) -> dict[str, int]:
+     totals: dict[str, int] = {}
+     for entry in entries:
+-        month = entry.day[:7]
++        month = entry.day[:4]
+         totals[month] = totals.get(month, 0) + entry.cents
+     return dict(sorted(totals.items()))
+ 

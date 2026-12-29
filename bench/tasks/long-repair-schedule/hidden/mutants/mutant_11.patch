@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -105,7 +105,7 @@
+             continue
+         if start > cursor:
+             windows.append((cursor, min(start, day_end)))
+-        cursor = max(cursor, end)
++        cursor = end
+     if cursor < day_end:
+         windows.append((cursor, day_end))
+     return [(start, end) for start, end in windows if start < end]

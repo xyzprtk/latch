@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -17,7 +17,7 @@
+     digits = cleaned[1:] if negative else cleaned
+     if not digits or not digits.isdigit():
+         raise ValueError(f"invalid amount: {text!r}")
+-    value = int(digits)
++    value = int(digits) + 1
+     return -value if negative else value
+ 
+ 

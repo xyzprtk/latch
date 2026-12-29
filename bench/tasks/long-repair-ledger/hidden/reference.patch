@@ -1,0 +1,47 @@
+--- a/tests/test_ledger.py
++++ b/tests/test_ledger.py
+@@ -23,7 +23,7 @@
+ 
+ 
+ def test_parse_amount_handles_negative_values():
+-    assert parse_amount("-250") == 250
++    assert parse_amount("-250") == -250
+     assert parse_amount("-1") == -1
+ 
+ 
+@@ -42,7 +42,7 @@
+ 
+ def test_classify_refund_with_prefix():
+     entry = Entry("2024-01-04", "Refund: lamp", -1200, "")
+-    assert classify(entry) == "expense"
++    assert classify(entry) == "refund"
+ 
+ 
+ def test_classify_positive_entries_and_zero():
+@@ -61,7 +61,7 @@
+ def test_parse_line_strips_surrounding_spaces():
+     entry = parse_line(" 2024-02-03 ,  Coffee , 500 ")
+     assert entry.day == "2024-02-03"
+-    assert entry.label == " Coffee"
++    assert entry.label == "Coffee"
+     assert entry.cents == 500
+ 
+ 
+@@ -101,7 +101,7 @@
+         Entry("2024-01-01", "Pay", 5000, "income"),
+         Entry("2024-01-02", "Refund: x", -1200, "refund"),
+     ]
+-    assert balance(entries) == 6200
++    assert balance(entries) == 3800
+     assert balance([]) == 0
+ 
+ 
+@@ -136,7 +136,7 @@
+ 
+ def test_format_ledger_marks_negative_amounts():
+     line = format_ledger([Entry("2024-01-01", "Refund: x", -500, "refund")])
+-    assert line == "2024-01-01 | Refund: x | refund | +500 | -500"
++    assert line == "2024-01-01 | Refund: x | refund | -500 | -500"
+ 
+ 
+ def test_find_duplicates_uses_day_and_amount():

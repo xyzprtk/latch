@@ -1,0 +1,11 @@
+--- a/tests/test_schedule.py
++++ b/tests/test_schedule.py
+@@ -73,7 +73,7 @@
+         parse_slot(line)
+ 
+ 
+-def test_duration_is_minutes_between_start_and_end():
++def test_duration_is_minutes_between_start_and_end():  # benign change
+     assert duration(Slot("2024-05-01", 540, 630, "A")) == 90
+     assert duration(Slot("2024-05-01", 600, 600, "Empty")) == 0
+ 

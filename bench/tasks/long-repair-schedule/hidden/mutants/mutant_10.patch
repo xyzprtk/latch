@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -89,7 +89,7 @@
+     if not totals:
+         return None
+     highest = max(totals.values())
+-    return sorted(day for day, minutes in totals.items() if minutes == highest)[0]
++    return sorted(day for day, minutes in totals.items() if minutes == highest)[-1]
+ 
+ 
+ def free_windows(
