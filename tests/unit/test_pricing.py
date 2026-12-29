@@ -23,3 +23,25 @@ def test_cached_tokens_use_cache_price() -> None:
 
 def test_unknown_model_costs_zero() -> None:
     assert calculate_cost_usd("unknown", TokenUsage(input_tokens=10, output_tokens=10)) == 0.0
+
+
+def test_deepseek_peak_multiplier_matches_go_list_pricing() -> None:
+    from datetime import UTC, datetime
+
+    usage = TokenUsage(input_tokens=1_000_000, output_tokens=1_000_000)
+    base = calculate_cost_usd("deepseek-v4.1-flash", usage)
+    weekday_peak = datetime(2026, 12, 29, 2, 0, tzinfo=UTC)
+    weekday_off_peak = datetime(2026, 12, 29, 5, 0, tzinfo=UTC)
+    weekend_peak = datetime(2026, 12, 27, 2, 0, tzinfo=UTC)
+    assert calculate_cost_usd("deepseek-v4.1-flash", usage, at=weekday_peak) == pytest.approx(
+        base * 2
+    )
+    assert calculate_cost_usd(
+        "deepseek-v4.1-flash", usage, at=weekday_off_peak
+    ) == pytest.approx(base)
+    assert calculate_cost_usd("deepseek-v4.1-flash", usage, at=weekend_peak) == pytest.approx(
+        base
+    )
+    assert calculate_cost_usd("glm-5.3-flash", usage, at=weekday_peak) == pytest.approx(
+        calculate_cost_usd("glm-5.3-flash", usage)
+    )
