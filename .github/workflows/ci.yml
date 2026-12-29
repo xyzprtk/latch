@@ -14,8 +14,38 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked
-      - name: Build sandbox image
-        run: docker build -t latch-bench/py312:dev -f bench/images/py312.Dockerfile .
       - run: uv run ruff check .
       - run: uv run mypy
-      - run: uv run pytest
+      - name: Unit tests
+        run: uv run pytest -q tests/unit
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: Build sandbox image
+        run: docker build -t latch-bench/py312:dev -f bench/images/py312.Dockerfile .
+      - name: Integration tests
+        env:
+          CI: "true"
+        run: uv run pytest -q tests/integration -rs
+
+  grader-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - name: Build sandbox image
+        run: docker build -t latch-bench/py312:dev -f bench/images/py312.Dockerfile .
+      - name: Validate every task grader
+        env:
+          CI: "true"
+        run: uv run latch eval validate --reference-runs 1 --concurrency 2
