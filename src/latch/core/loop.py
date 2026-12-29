@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import re
@@ -320,6 +321,8 @@ async def run_loop(
     resume: bool = False,
     context_config: ContextConfig | None = None,
     doom_loop_enabled: bool = True,
+    new_user_message: bool = False,
+    fresh_budget: bool = False,
 ) -> RunResult:
     snapshot = dict(config_snapshot or {})
     policy = permissions or PermissionPolicy.headless()
@@ -350,13 +353,13 @@ async def run_loop(
         repaired = repair_session(log.db_path, log.session_id)
         messages = rebuild_conversation(repaired)
         for existing_event in repaired:
-            if isinstance(existing_event, ModelResponseEvent):
+            if isinstance(existing_event, ModelResponseEvent) and not fresh_budget:
                 budget.steps += 1
                 budget.input_tokens += existing_event.input_tokens
                 budget.output_tokens += existing_event.output_tokens
                 budget.cached_tokens += existing_event.cached_tokens
                 budget.cost_usd += existing_event.cost_usd
-            elif isinstance(existing_event, ContextEditedEvent):
+            elif isinstance(existing_event, ContextEditedEvent) and not fresh_budget:
                 budget.input_tokens += existing_event.input_tokens
                 budget.output_tokens += existing_event.output_tokens
                 budget.cached_tokens += existing_event.cached_tokens
@@ -378,6 +381,11 @@ async def run_loop(
                 and existing_event.result
             ):
                 tests_run.append(existing_event.result.splitlines()[0][:120])
+        if new_user_message:
+            if not user_task.strip():
+                raise ValueError("new_user_message requires non-empty user_task")
+            log.emit(UserMessageEvent, text=user_task, origin="human")
+            messages.append(UserMessage(content=user_task))
     else:
         log.emit(
             SessionStartedEvent,
@@ -429,6 +437,15 @@ async def run_loop(
                     log.emit(ErrorEvent, kind="usage_limit", message=str(exc), retried=False)
                     stop_reason = "infra_error"
                     pending_error = exc
+                    break
+                except asyncio.CancelledError:
+                    log.emit(
+                        ErrorEvent,
+                        kind="cancelled",
+                        message="Cancelled during context summary; partial summary dropped",
+                        retried=False,
+                    )
+                    stop_reason = "cancelled"
                     break
                 budget.input_tokens += summary_outcome.usage.input_tokens
                 budget.output_tokens += summary_outcome.usage.output_tokens
@@ -552,6 +569,15 @@ async def run_loop(
                     state.reported_cost = event.cost_usd
                 elif isinstance(event, Finished):
                     state.finish_reason = event.finish_reason
+        except asyncio.CancelledError:
+            log.emit(
+                ErrorEvent,
+                kind="cancelled",
+                message="Cancelled during model request; partial reply dropped",
+                retried=False,
+            )
+            stop_reason = "cancelled"
+            break
         except UsageLimitError as exc:
             log.emit(ErrorEvent, kind="usage_limit", message=str(exc), retried=False)
             stop_reason = "infra_error"
@@ -685,6 +711,7 @@ async def run_loop(
         empty_replies = 0
         sandbox_failed = False
         doom_stop = False
+        cancelled_stop = False
         for call_index, call in enumerate(tool_calls):
             log.emit(
                 ToolStartedEvent,
@@ -700,7 +727,7 @@ async def run_loop(
             except ToolCallError as exc:
                 tool_result = ToolResult(content=str(exc), is_error=True)
             else:
-                decision = policy.check(call.name, args.model_dump())
+                decision = policy.authorize(call.name, args.model_dump())
                 log.emit(
                     PermissionDecisionEvent,
                     tool_call_id=call.id,
@@ -713,16 +740,37 @@ async def run_loop(
                     blocked = (
                         f"Permission denied for tool {call.name!r} by rule {decision.rule}."
                     )
-                elif decision.outcome == "ask" and not policy.interactive:
-                    blocked = (
-                        f"Permission required for tool {call.name!r}, "
-                        "but no human is available."
-                    )
+                elif decision.outcome == "ask":
+                    if policy.interactive:
+                        blocked = (
+                            f"Permission required for tool {call.name!r}, "
+                            "but no prompt is available."
+                        )
+                    else:
+                        blocked = (
+                            f"Permission required for tool {call.name!r}, "
+                            "but no human is available."
+                        )
                 if blocked is not None:
                     tool_result = ToolResult(content=blocked, is_error=True)
                 else:
                     try:
                         tool_result = await tool.run(args, tool_context)
+                    except asyncio.CancelledError:
+                        log.emit(
+                            ErrorEvent,
+                            kind="cancelled",
+                            message="Tool execution was cancelled",
+                            retried=False,
+                        )
+                        stop_reason = "cancelled"
+                        cancelled_stop = True
+                        tool_result = ToolResult(
+                            content=(
+                                "Interrupted: the user cancelled before this tool finished."
+                            ),
+                            is_error=True,
+                        )
                     except SandboxInfraError as exc:
                         log.emit(
                             ErrorEvent,
@@ -749,7 +797,7 @@ async def run_loop(
                     changed_files.add(path_value)
             if call.name == "run_tests" and tool_result.content:
                 tests_run.append(tool_result.content.splitlines()[0][:120])
-            if doom_loop_enabled and not sandbox_failed:
+            if doom_loop_enabled and not sandbox_failed and not cancelled_stop:
                 new_workspace_hash = await sandbox.state_hash()
                 if new_workspace_hash != current_workspace_hash:
                     current_workspace_hash = new_workspace_hash
@@ -802,9 +850,12 @@ async def run_loop(
                     truncated=tool_result.truncated,
                 )
             )
-            if sandbox_failed:
+            if sandbox_failed or cancelled_stop:
                 for remaining in tool_calls[call_index + 1 :]:
-                    result_text = "Interrupted: sandbox stopped before this tool ran."
+                    if cancelled_stop:
+                        result_text = "Interrupted: the run was cancelled before this tool ran."
+                    else:
+                        result_text = "Interrupted: sandbox stopped before this tool ran."
                     log.emit(
                         ToolFinishedEvent,
                         tool_call_id=remaining.id,
@@ -823,7 +874,7 @@ async def run_loop(
                         )
                     )
                 break
-        if sandbox_failed or doom_stop:
+        if sandbox_failed or doom_stop or cancelled_stop:
             break
 
     duration_ms = int(max(0.0, (clock() - started_at) * 1000))

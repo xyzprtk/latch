@@ -164,4 +164,11 @@ def apply_workspace(paths: SessionPaths, original_dir: Path) -> list[str]:
             if target.exists():
                 target.unlink()
                 changed.append(relative)
+    updated_manifest = {
+        relative: _sha256(path) for relative, path in _iter_files(paths.workspace).items()
+    }
+    paths.manifest.write_text(
+        json.dumps(updated_manifest, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
     return changed
