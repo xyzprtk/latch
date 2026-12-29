@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -74,7 +74,7 @@
+ def format_ledger(entries: list[Entry]) -> str:
+     lines = []
+     running = 0
+-    for entry in sorted(entries, key=lambda item: (item.day, item.label)):
++    for entry in sorted(entries, key=lambda item: item.day):
+         running += entry.cents
+         sign = "-" if entry.cents < 0 else "+"
+         lines.append(

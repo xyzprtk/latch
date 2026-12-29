@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -50,7 +50,7 @@
+ 
+ 
+ def duration(slot: Slot) -> int:
+-    return slot.end - slot.start
++    return slot.end - slot.start + 1
+ 
+ 
+ def overlaps(first: Slot, second: Slot) -> bool:

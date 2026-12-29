@@ -9,12 +9,12 @@ from latch_bench.task import FAMILIES, TaskError, load_task, load_tasks
 
 def test_load_all_tasks_has_expected_shape() -> None:
     tasks = load_tasks()
-    assert len(tasks) == 12
+    assert len(tasks) == 14
     counts = Counter(task.family for task in tasks)
     for family in FAMILIES:
         assert counts[family] >= 2
     assert {task.split for task in tasks} == {"dev", "heldout"}
-    assert len({task.id for task in tasks}) == 12
+    assert len({task.id for task in tasks}) == 14
     for task in tasks:
         assert 10 <= len(task.mutants) <= 20
         assert len(task.benign) >= 1
@@ -26,6 +26,10 @@ def test_load_all_tasks_has_expected_shape() -> None:
             assert task.baseline.mutants_total == len(task.mutants)
         if task.family == "reproduce_bug":
             assert task.fixed_patch is not None
+    long_tasks = [task for task in tasks if task.id.startswith("long-")]
+    assert len(long_tasks) >= 2
+    assert all(1000 <= task.limits.context_window_tokens <= 15000 for task in long_tasks)
+    assert all(task.limits.max_steps >= 30 for task in long_tasks)
 
 
 def test_latch_package_never_imports_latch_bench() -> None:

@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -44,7 +44,7 @@
+     start_text, end_text = range_text.split("-", 1)
+     start = parse_time(start_text)
+     end = parse_time(end_text)
+-    if end <= start:
++    if end < start:
+         raise ValueError("end must be after start")
+     return Slot(day=day, start=start, end=end, title=title)
+ 

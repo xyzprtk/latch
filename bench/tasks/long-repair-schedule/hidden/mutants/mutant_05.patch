@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -56,7 +56,7 @@
+ def overlaps(first: Slot, second: Slot) -> bool:
+     if first.day != second.day:
+         return False
+-    return first.start < second.end and second.start < first.end
++    return first.start <= second.end and second.start <= first.end
+ 
+ 
+ def find_conflicts(slots: list[Slot]) -> list[tuple[int, int]]:

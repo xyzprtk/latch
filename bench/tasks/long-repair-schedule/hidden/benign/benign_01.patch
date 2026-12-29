@@ -1,0 +1,9 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -1,4 +1,6 @@
+ from dataclasses import dataclass
++
++# benign change: comment
+ 
+ 
+ @dataclass(frozen=True)

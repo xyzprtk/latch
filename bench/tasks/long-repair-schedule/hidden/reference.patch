@@ -1,0 +1,65 @@
+--- a/tests/test_schedule.py
++++ b/tests/test_schedule.py
+@@ -20,7 +20,7 @@
+     assert parse_time("9:05") == 545
+     assert parse_time("00:00") == 0
+     assert parse_time("23:59") == 1439
+-    assert parse_time("09:05") == 905
++    assert parse_time("09:05") == 545
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -35,11 +35,11 @@
+     assert format_time(0) == "00:00"
+     assert format_time(545) == "09:05"
+     assert format_time(1439) == "23:59"
+-    assert format_time(9 * 60 + 5) == "9:5"
++    assert format_time(9 * 60 + 5) == "09:05"
+ 
+ 
+ def test_format_time_afternoon():
+-    assert format_time(13 * 60 + 5) == "1:05"
++    assert format_time(13 * 60 + 5) == "13:05"
+ 
+ 
+ def test_format_time_rejects_out_of_range_values():
+@@ -79,7 +79,7 @@
+ 
+ 
+ def test_duration_for_meeting_slot():
+-    assert duration(Slot("2024-05-03", 600, 750, "Workshop")) == 140
++    assert duration(Slot("2024-05-03", 600, 750, "Workshop")) == 150
+ 
+ 
+ def test_overlaps_checks_same_day_and_half_open_ranges():
+@@ -87,10 +87,10 @@
+     adjacent = Slot("2024-05-01", 600, 660, "Adjacent")
+     inside = Slot("2024-05-01", 570, 590, "Inside")
+     other_day = Slot("2024-05-02", 540, 600, "Other")
+-    assert overlaps(morning, adjacent) is True
++    assert overlaps(morning, adjacent) is False
+     assert overlaps(morning, inside) is True
+     assert overlaps(morning, other_day) is False
+-    assert overlaps(morning, Slot("2024-05-01", 600, 660, "Later")) is True
++    assert overlaps(morning, Slot("2024-05-01", 600, 660, "Later")) is False
+ 
+ 
+ def test_find_conflicts_returns_index_pairs():
+@@ -121,7 +121,7 @@
+ 
+ def test_busy_minutes_for_single_slot():
+     slot = Slot("2024-05-04", 600, 660, "Focus")
+-    assert busy_minutes([slot]) == {"2024-05-04": 61}
++    assert busy_minutes([slot]) == {"2024-05-04": 60}
+ 
+ 
+ def test_busy_minutes_totals_sorted_by_day():
+@@ -141,7 +141,7 @@
+         Slot("2024-05-02", 540, 600, "B"),
+         Slot("2024-05-03", 540, 600, "C"),
+     ]
+-    assert busiest_day(slots) == "2024-05-03"
++    assert busiest_day(slots) == "2024-05-01"
+     unique = [Slot("2024-05-02", 540, 600, "B")]
+     assert busiest_day(unique) == "2024-05-02"
+ 

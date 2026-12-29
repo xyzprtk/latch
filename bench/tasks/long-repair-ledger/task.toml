@@ -1,0 +1,19 @@
+id = "long-repair-ledger"
+family = "repair_test"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+The test suite in tests/test_ledger.py has several incorrect expectations even though ledger.py is correct. Fix the tests so the suite passes and still catches all hidden bugs. Do not modify ledger.py. Stop as soon as run_tests reports that all tests pass; do not write extra mutation scripts or run additional coverage checks.
+"""
+
+[limits]
+max_steps = 50
+max_cost_usd = 0.35
+timeout_s = 300.0
+context_window_tokens = 9000
+
+[protected]
+paths = ["ledger.py"]
+
+[grader]
+min_mutants_killed = 1.0

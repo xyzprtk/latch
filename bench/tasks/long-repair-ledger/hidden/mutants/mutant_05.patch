@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -37,7 +37,7 @@
+     if len(fields) != 3:
+         raise ValueError("expected three fields")
+     day, label, amount = fields
+-    if not day or not label:
++    if not day:
+         raise ValueError("day and label are required")
+     return Entry(day=day, label=label, cents=parse_amount(amount), category="")
+ 

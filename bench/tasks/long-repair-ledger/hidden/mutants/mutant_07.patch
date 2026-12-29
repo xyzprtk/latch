@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -67,7 +67,7 @@
+ def totals_by_category(entries: list[Entry]) -> dict[str, int]:
+     totals: dict[str, int] = {}
+     for entry in entries:
+-        totals[entry.category] = totals.get(entry.category, 0) + entry.cents
++        totals[entry.category] = totals.get(entry.category, 0) - entry.cents
+     return dict(sorted(totals.items()))
+ 
+ 

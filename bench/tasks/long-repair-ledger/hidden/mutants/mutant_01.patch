@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -18,7 +18,7 @@
+     if not digits or not digits.isdigit():
+         raise ValueError(f"invalid amount: {text!r}")
+     value = int(digits)
+-    return -value if negative else value
++    return value
+ 
+ 
+ def classify(entry: Entry) -> str:

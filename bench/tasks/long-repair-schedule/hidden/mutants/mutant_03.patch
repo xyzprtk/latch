@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -29,7 +29,7 @@
+ def format_time(minutes: int) -> str:
+     if minutes < 0 or minutes >= 24 * 60:
+         raise ValueError("minutes out of range")
+-    return f"{minutes // 60:02d}:{minutes % 60:02d}"
++    return f"{minutes // 60}:{minutes % 60}"
+ 
+ 
+ def parse_slot(line: str) -> Slot:

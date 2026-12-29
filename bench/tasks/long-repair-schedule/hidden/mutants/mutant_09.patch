@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -80,7 +80,7 @@
+ def busy_minutes(slots: list[Slot]) -> dict[str, int]:
+     totals: dict[str, int] = {}
+     for slot in slots:
+-        totals[slot.day] = totals.get(slot.day, 0) + duration(slot)
++        totals[slot.day] = totals.get(slot.day, 0) - duration(slot)
+     return dict(sorted(totals.items()))
+ 
+ 

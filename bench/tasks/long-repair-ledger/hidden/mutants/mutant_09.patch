@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -88,7 +88,7 @@
+     seen: set[tuple[str, int]] = set()
+     duplicates: list[tuple[str, int]] = []
+     for entry in entries:
+-        key = (entry.day, entry.cents)
++        key = (entry.day, entry.label, entry.cents)
+         if key in seen and key not in duplicates:
+             duplicates.append(key)
+         seen.add(key)

@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -62,7 +62,7 @@
+ def find_conflicts(slots: list[Slot]) -> list[tuple[int, int]]:
+     conflicts = []
+     for left in range(len(slots)):
+-        for right in range(left + 1, len(slots)):
++        for right in range(left, len(slots)):
+             if overlaps(slots[left], slots[right]):
+                 conflicts.append((left, right))
+     return conflicts

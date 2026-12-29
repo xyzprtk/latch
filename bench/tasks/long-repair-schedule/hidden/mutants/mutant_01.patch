@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -23,7 +23,7 @@
+     minute = int(minute_text)
+     if hour > 23 or minute > 59:
+         raise ValueError("time out of range")
+-    return hour * 60 + minute
++    return hour * 60 - minute
+ 
+ 
+ def format_time(minutes: int) -> str:

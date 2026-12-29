@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -73,7 +73,7 @@
+         if overlaps(existing, new):
+             raise ValueError(f"conflicts with {existing.title}")
+     combined = [*slots, new]
+-    combined.sort(key=lambda item: (item.day, item.start))
++    combined.sort(key=lambda item: item.start)
+     return combined
+ 
+ 

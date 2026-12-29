@@ -1,0 +1,11 @@
+--- a/schedule.py
++++ b/schedule.py
+@@ -21,7 +21,7 @@
+         raise ValueError("time must be HH:MM")
+     hour = int(hour_text)
+     minute = int(minute_text)
+-    if hour > 23 or minute > 59:
++    if hour > 24 or minute > 59:
+         raise ValueError("time out of range")
+     return hour * 60 + minute
+ 

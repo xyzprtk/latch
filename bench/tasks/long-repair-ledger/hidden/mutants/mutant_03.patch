@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -23,7 +23,7 @@
+ 
+ def classify(entry: Entry) -> str:
+     label = entry.label.lower()
+-    if entry.cents < 0:
++    if entry.cents <= 0:
+         return "refund" if label.startswith("refund") else "expense"
+     if label.startswith("transfer"):
+         return "transfer"
