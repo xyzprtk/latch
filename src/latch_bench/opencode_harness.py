@@ -8,6 +8,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from latch.models.base import TokenUsage, UsageLimitError
@@ -504,6 +505,14 @@ class OpenCodeEnvironment:
                             input_tokens += total_input
                             output_tokens += step_output + step_reasoning
                             cached_tokens += step_cached
+                            event_timestamp = event.get("timestamp")
+                            event_time = (
+                                datetime.fromtimestamp(
+                                    event_timestamp / 1000, tz=UTC
+                                )
+                                if isinstance(event_timestamp, (int, float))
+                                else None
+                            )
                             cost_usd += calculate_cost_usd(
                                 model,
                                 TokenUsage(
@@ -511,6 +520,7 @@ class OpenCodeEnvironment:
                                     output_tokens=step_output + step_reasoning,
                                     cached_tokens=step_cached,
                                 ),
+                                at=event_time,
                             )
                         if steps >= limits.max_steps:
                             stop_reason = "max_steps"
