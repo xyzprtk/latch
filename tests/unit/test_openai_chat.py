@@ -358,3 +358,10 @@ async def test_400_context_length_is_classified_for_context_recovery() -> None:
             await _collect(client.complete(_request()))
     finally:
         await http.aclose()
+
+
+def test_build_request_body_sends_reasoning_effort_when_set() -> None:
+    request = _request().model_copy(update={"reasoning_effort": "max"})
+    body = build_request_body(request)
+    assert body["reasoning_effort"] == "max"
+    assert "reasoning_effort" not in build_request_body(_request())

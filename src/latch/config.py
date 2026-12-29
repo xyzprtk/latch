@@ -26,6 +26,7 @@ ENV_SETTINGS: dict[str, str] = {
     "max_time_s": "LATCH_MAX_TIME_S",
     "max_output_tokens": "LATCH_MAX_OUTPUT_TOKENS",
     "temperature": "LATCH_TEMPERATURE",
+    "reasoning_effort": "LATCH_REASONING_EFFORT",
     "sandbox_image": "LATCH_SANDBOX_IMAGE",
     "sandbox_runtime": "LATCH_SANDBOX_RUNTIME",
     "context_window_tokens": "LATCH_CONTEXT_WINDOW_TOKENS",
@@ -61,6 +62,7 @@ class Settings:
     max_time_s: float = DEFAULT_MAX_TIME_S
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     temperature: float | None = None
+    reasoning_effort: str | None = None
     sandbox_image: str = DEFAULT_SANDBOX_IMAGE
     sandbox_runtime: str = DEFAULT_SANDBOX_RUNTIME
     context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS
@@ -78,6 +80,7 @@ class Settings:
             "max_time_s": self.max_time_s,
             "max_output_tokens": self.max_output_tokens,
             "temperature": self.temperature,
+            "reasoning_effort": self.reasoning_effort,
             "sandbox_image": self.sandbox_image,
             "sandbox_runtime": self.sandbox_runtime,
             "context_window_tokens": self.context_window_tokens,
@@ -88,6 +91,12 @@ class Settings:
 
 
 def _coerce(field_name: str, raw: Any, default: Any) -> Any:
+    if field_name == "reasoning_effort":
+        if raw is None or raw == "":
+            return None
+        if isinstance(raw, str):
+            return raw
+        raise ConfigError("reasoning_effort must be a string")
     if field_name == "temperature":
         if raw is None or raw == "":
             return None

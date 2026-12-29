@@ -12,6 +12,7 @@ class ModelRequest(BaseModel):
     tools: list[ToolDefinition] = Field(default_factory=list)
     max_output_tokens: int | None = None
     temperature: float | None = None
+    reasoning_effort: str | None = None
     session_id: str = ""
 
 

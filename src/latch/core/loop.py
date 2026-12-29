@@ -175,12 +175,14 @@ async def _summarize_history(
     older_messages: list[Message],
     session_id: str,
     max_output_tokens: int | None,
+    reasoning_effort: str | None = None,
 ) -> _SummaryOutcome:
     request = build_summary_request(
         model=model,
         older_messages=older_messages,
         session_id=session_id,
         max_output_tokens=min(max_output_tokens or 1024, 1024),
+        reasoning_effort=reasoning_effort,
     )
     text_parts: list[str] = []
     usage: TokenUsage | None = None
@@ -316,6 +318,7 @@ async def run_loop(
     config_snapshot: dict[str, Any] | None = None,
     max_output_tokens: int | None = None,
     temperature: float | None = None,
+    reasoning_effort: str | None = None,
     on_text: Callable[[str], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
     resume: bool = False,
@@ -432,6 +435,7 @@ async def run_loop(
                         older_messages=older_messages,
                         session_id=log.session_id,
                         max_output_tokens=max_output_tokens,
+                        reasoning_effort=reasoning_effort,
                     )
                 except UsageLimitError as exc:
                     log.emit(ErrorEvent, kind="usage_limit", message=str(exc), retried=False)
@@ -510,6 +514,7 @@ async def run_loop(
             tools=tool_definitions,
             max_output_tokens=max_output_tokens,
             temperature=temperature,
+            reasoning_effort=reasoning_effort,
             session_id=log.session_id,
         )
         base_request_tokens = context.base_input_tokens(messages, tool_definitions)

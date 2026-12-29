@@ -48,6 +48,9 @@ def test_fingerprint_is_stable_and_changes_with_inputs() -> None:
         ).value
         != first.value
     )
+    assert _fingerprint(task, harness="opencode").value != first.value
+    assert _fingerprint(task, reasoning_effort="high").value != first.value
+    assert _fingerprint(task, harness_version="2.4.1").value != first.value
     assert _fingerprint(task, dirty=True).dirty is True
     assert _fingerprint(task, dirty=True).value == first.value
 

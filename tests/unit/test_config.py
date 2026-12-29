@@ -49,12 +49,14 @@ def test_load_settings_uses_environment_when_file_missing(tmp_path) -> None:  # 
             "LATCH_MAX_STEPS": "12",
             "LATCH_MAX_COST_USD": "1.5",
             "LATCH_TEMPERATURE": "0.2",
+            "LATCH_REASONING_EFFORT": "high",
             "LATCH_COMPACTION_ENABLED": "off",
         },
     )
     assert settings.max_steps == 12
     assert settings.max_cost_usd == 1.5
     assert settings.temperature == 0.2
+    assert settings.reasoning_effort == "high"
     assert settings.compaction_enabled is False
 
 

@@ -26,8 +26,24 @@ def _number(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}"
 
 
-def _render_config(summary: ConfigSummary, *, pilot: bool) -> list[str]:
+def _render_config(
+    summary: ConfigSummary,
+    *,
+    pilot: bool,
+    meta: dict[str, set[str]] | None = None,
+) -> list[str]:
     lines = [f"## Configuration: `{summary.configuration}`", ""]
+    if meta:
+        for label, key in (
+            ("Harness", "harness"),
+            ("Model", "model"),
+            ("Reasoning effort", "reasoning_effort"),
+        ):
+            values = sorted(value for value in meta.get(key, set()) if value)
+            if values:
+                lines.append(f"- {label}: {', '.join(values)}")
+        if any(meta.get(key) for key in ("harness", "model", "reasoning_effort")):
+            lines.append("")
     if summary.trial_count == 0:
         lines.append("No clean complete trials for this configuration.")
         if summary.excluded_dirty:
@@ -159,7 +175,23 @@ def render_markdown(
             )
         lines.append("")
     for summary in summaries:
-        lines.extend(_render_config(summary, pilot=bool(pilot)))
+        config_records = [
+            record
+            for record in records
+            if record.configuration == summary.configuration
+            and record.status == "complete"
+            and not record.uncommitted
+        ]
+        meta = {
+            "harness": {record.harness for record in config_records},
+            "model": {record.model for record in config_records},
+            "reasoning_effort": {
+                record.reasoning_effort
+                for record in config_records
+                if record.reasoning_effort
+            },
+        }
+        lines.extend(_render_config(summary, pilot=bool(pilot), meta=meta))
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -293,6 +325,23 @@ def render_html(
         ]
         parts.append(f'<section id="cfg-{slug}">')
         parts.append(f"<h2>Configuration: <code>{_esc(summary.configuration)}</code></h2>")
+        first_clean = next(
+            (
+                record
+                for record in config_records
+                if record.status == "complete" and not record.uncommitted
+            ),
+            None,
+        )
+        if first_clean is not None:
+            meta_parts = [f"Harness: {_esc(first_clean.harness)}"]
+            if first_clean.model:
+                meta_parts.append(f"Model: {_esc(first_clean.model)}")
+            if first_clean.reasoning_effort:
+                meta_parts.append(
+                    f"Reasoning effort: {_esc(first_clean.reasoning_effort)}"
+                )
+            parts.append(f'<p class="muted">{"; ".join(meta_parts)}</p>')
         if summary.trial_count == 0:
             parts.append(
                 '<p>No clean complete trials for this configuration.'

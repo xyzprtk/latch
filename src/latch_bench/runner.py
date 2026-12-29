@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -47,6 +48,7 @@ from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import Fingerprint, compute_fingerprint
 from latch_bench.grader import Grader, GradeResult
+from latch_bench.opencode_harness import OpenCodeEnvironment, opencode_version
 from latch_bench.task import Task
 
 MINIMAL_PROMPT = (
@@ -55,6 +57,7 @@ MINIMAL_PROMPT = (
 )
 NOOP_PROMPT = "No-op baseline. Do not change anything."
 Configuration = Literal["full", "minimal", "noop"]
+HarnessName = Literal["latch", "opencode"]
 
 
 class EvalPaused(RuntimeError):
@@ -75,6 +78,8 @@ class RunnerConfig:
     compaction_enabled: bool = True
     doom_loop_enabled: bool = True
     cache_hygiene: bool = True
+    harness: HarnessName = "latch"
+    reasoning_effort: str | None = None
 
 
 class RotatingSessionClient:
@@ -100,6 +105,9 @@ class TrialRecord(BaseModel):
     split: str
     trial: int
     configuration: str
+    harness: str = "latch"
+    model: str = ""
+    reasoning_effort: str | None = None
     fingerprint: str
     uncommitted: bool
     status: Literal["complete", "infra_error"]
@@ -210,6 +218,8 @@ class EvalRunner:
         self._api_key = api_key
         self._write_lock = asyncio.Lock()
         self._image_digits: dict[str, str] = {}
+        self._opencode_version: str | None = None
+        self._opencode_env: OpenCodeEnvironment | None = None
 
     def _system_prompt(self) -> str:
         if self.config.configuration == "full":
@@ -226,15 +236,21 @@ class EvalRunner:
         return []
 
     def _fingerprint_for(self, task: Task) -> Fingerprint:
-        registry = ToolRegistry(self._tools())
+        opencode = self.config.harness == "opencode"
+        registry = ToolRegistry([] if opencode else self._tools())
+        if self._opencode_version is None and opencode:
+            self._opencode_version = opencode_version()
         fingerprint = compute_fingerprint(
             task=task,
             model=self.config.model if self.config.configuration != "noop" else "noop",
-            system_prompt=self._system_prompt(),
+            system_prompt="" if opencode else self._system_prompt(),
             tool_definitions=registry.definitions(),
             max_output_tokens=self.config.max_output_tokens,
             temperature=self.config.temperature,
             configuration=self.config.configuration,
+            harness=self.config.harness,
+            reasoning_effort=self.config.reasoning_effort,
+            harness_version=self._opencode_version if opencode else None,
             features={
                 "clearing": self.config.clearing_enabled,
                 "compaction": self.config.compaction_enabled,
@@ -345,6 +361,9 @@ class EvalRunner:
             split=plan.task.split,
             trial=plan.trial,
             configuration=self.config.label or self.config.configuration,
+            harness=self.config.harness,
+            model=self.config.model,
+            reasoning_effort=self.config.reasoning_effort,
             fingerprint=plan.fingerprint.value,
             uncommitted=plan.fingerprint.dirty,
             status=status,
@@ -494,13 +513,16 @@ class EvalRunner:
                 ),
                 config_snapshot={
                     "configuration": self.config.label or self.config.configuration,
+                    "harness": self.config.harness,
                     "model": self.config.model,
+                    "reasoning_effort": self.config.reasoning_effort,
                     "task_id": plan.task.id,
                     "trial": plan.trial,
                     "sandbox_image": plan.task.image,
                 },
                 max_output_tokens=self.config.max_output_tokens,
                 temperature=self.config.temperature,
+                reasoning_effort=self.config.reasoning_effort,
                 resume=bool(store.events()),
                 context_config=ContextConfig(
                     window_tokens=plan.task.limits.context_window_tokens,
@@ -581,10 +603,92 @@ class EvalRunner:
             workspace_path=str(paths.workspace),
         )
 
+    async def _run_opencode_trial(self, plan: TrialPlan) -> TrialRecord:
+        started = time.monotonic()
+        session_id = self._session_id(plan)
+        paths = session_paths(self.state_dir, session_id)
+        if paths.session_dir.exists():
+            shutil.rmtree(paths.session_dir)
+        paths = create_session_workspace(plan.task.workspace_dir, self.state_dir, session_id)
+        home_dir = paths.session_dir / "opencode-home"
+        env = self._opencode_env
+        if env is None:
+            raise SandboxInfraError("OpenCode environment is not running")
+        result = await env.run_trial(
+            workspace=paths.workspace,
+            home_dir=home_dir,
+            model=self.config.model,
+            reasoning_effort=self.config.reasoning_effort,
+            instruction=plan.task.instruction,
+            limits=plan.task.limits,
+        )
+        totals = _RunTotals(
+            stop_reason=result.stop_reason,
+            steps=result.steps,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            cached_tokens=result.cached_tokens,
+            cost_usd=result.cost_usd,
+            wall_time_s=result.wall_time_s or max(time.monotonic() - started, 0.0),
+        )
+        if result.stop_reason == "infra_error":
+            return self._build_record(
+                plan=plan,
+                status="infra_error",
+                passed=None,
+                component_scores={},
+                failure_category=None,
+                totals=totals,
+                tool_error_count=result.tool_error_count,
+                session_id=result.session_id or session_id,
+                database_path=None,
+                workspace_path=str(paths.workspace),
+                error=result.error or "OpenCode run failed",
+            )
+        try:
+            grade = await self._grade_workspace(plan, paths.workspace)
+        except SandboxInfraError as exc:
+            return self._build_record(
+                plan=plan,
+                status="infra_error",
+                passed=None,
+                component_scores={},
+                failure_category=None,
+                totals=totals,
+                tool_error_count=result.tool_error_count,
+                session_id=result.session_id or session_id,
+                database_path=None,
+                workspace_path=str(paths.workspace),
+                error=str(exc),
+            )
+        failure = (
+            None
+            if grade.passed
+            else (
+                grade.failure_category
+                if grade.failure_category is not None
+                else map_stop_reason(totals.stop_reason)
+            )
+        )
+        return self._build_record(
+            plan=plan,
+            status="complete",
+            passed=grade.passed,
+            component_scores=grade.component_scores,
+            failure_category=failure,
+            totals=totals,
+            tool_error_count=result.tool_error_count,
+            session_id=result.session_id or session_id,
+            database_path=None,
+            workspace_path=str(paths.workspace),
+        )
+
     async def _run_trial(self, plan: TrialPlan) -> TrialRecord | None:
         try:
             if self.config.configuration == "noop":
                 record = await self._run_noop_trial(plan)
+            elif self.config.harness == "opencode":
+                record = await self._run_opencode_trial(plan)
             else:
                 record = await self._run_model_trial(plan)
         except UsageLimitError:
@@ -616,6 +720,12 @@ class EvalRunner:
         plans = self._plans(existing)
         if not plans:
             return []
+        if self.config.harness == "opencode" and self.config.configuration != "noop":
+            self._opencode_env = OpenCodeEnvironment(
+                api_key=self._api_key_value(),
+                runtime=self.config.runtime,
+            )
+            await self._opencode_env.start()
         queue: asyncio.Queue[TrialPlan] = asyncio.Queue()
         for plan in plans:
             queue.put_nowait(plan)
@@ -645,7 +755,12 @@ class EvalRunner:
             asyncio.create_task(worker())
             for _ in range(max(1, min(self.config.concurrency, len(plans))))
         ]
-        await asyncio.gather(*workers)
+        try:
+            await asyncio.gather(*workers)
+        finally:
+            if self._opencode_env is not None:
+                await self._opencode_env.stop()
+                self._opencode_env = None
         if paused:
             raise EvalPaused(
                 f"OpenCode Go usage limit reached after {len(written)} trial(s); "

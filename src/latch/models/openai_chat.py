@@ -49,6 +49,8 @@ def build_request_body(request: ModelRequest) -> dict[str, Any]:
         body["max_tokens"] = request.max_output_tokens
     if request.temperature is not None:
         body["temperature"] = request.temperature
+    if request.reasoning_effort is not None:
+        body["reasoning_effort"] = request.reasoning_effort
     return body
 
 

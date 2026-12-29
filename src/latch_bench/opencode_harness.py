@@ -1,0 +1,452 @@
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from latch.models.base import TokenUsage
+from latch.models.pricing import calculate_cost_usd
+from latch_bench.task import TaskLimits
+
+OPENCODE_PROVIDER = "opencode-go"
+DEFAULT_IMAGE = "latch-bench/py312:dev"
+PROXY_PORT = 8080
+DEFAULT_BINARY = Path.home() / ".opencode" / "bin" / "opencode"
+DEFAULT_CACHE_DIR = Path.home() / ".cache" / "opencode"
+PROXY_SCRIPT = Path(__file__).with_name("opencode_proxy.py")
+
+
+@dataclass(frozen=True)
+class OpenCodeRunResult:
+    stop_reason: str
+    steps: int
+    input_tokens: int
+    output_tokens: int
+    cached_tokens: int
+    cost_usd: float
+    wall_time_s: float
+    tool_error_count: int
+    session_id: str | None
+    error: str | None
+
+
+async def _docker(
+    args: list[str], *, timeout_s: float = 60.0
+) -> tuple[int, str, str]:
+    process = await asyncio.create_subprocess_exec(
+        *args,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_s)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        return 124, "", f"command timed out: {args[:3]}"
+    return (
+        process.returncode if process.returncode is not None else 1,
+        stdout.decode("utf-8", errors="replace"),
+        stderr.decode("utf-8", errors="replace"),
+    )
+
+
+def _host_user() -> str:
+    return f"{os.getuid()}:{os.getgid()}"
+
+
+def opencode_version(binary: Path | None = None) -> str:
+    path = binary or DEFAULT_BINARY
+    if not path.exists() and shutil.which("opencode"):
+        path = Path(shutil.which("opencode") or "")
+    if not path.exists():
+        return "missing"
+    try:
+        result = subprocess.run(
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return result.stdout.strip() or "unknown"
+
+
+class OpenCodeEnvironment:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        runtime: str = "docker",
+        image: str = DEFAULT_IMAGE,
+        binary: Path | None = None,
+        cache_dir: Path | None = None,
+    ) -> None:
+        self.api_key = api_key
+        self.runtime = runtime
+        self.image = image
+        self.binary = Path(
+            binary
+            or os.environ.get("LATCH_OPENCODE_BINARY")
+            or (shutil.which("opencode") or str(DEFAULT_BINARY))
+        )
+        self.cache_dir = Path(
+            cache_dir
+            or os.environ.get("LATCH_OPENCODE_CACHE")
+            or str(DEFAULT_CACHE_DIR)
+        )
+        suffix = uuid.uuid4().hex[:10]
+        self.network_name = f"latch-opencode-net-{suffix}"
+        self.proxy_name = f"latch-opencode-proxy-{suffix}"
+        self.started = False
+
+    async def start(self) -> None:
+        if self.started:
+            return
+        if shutil.which(self.runtime) is None:
+            raise RuntimeError(f"container runtime {self.runtime!r} is not installed")
+        if not self.binary.exists():
+            raise RuntimeError(f"OpenCode binary not found: {self.binary}")
+        code, _out, err = await _docker(
+            [self.runtime, "network", "create", "--internal", self.network_name]
+        )
+        if code != 0:
+            raise RuntimeError(f"could not create OpenCode network: {err[:300]}")
+        env_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", prefix="latch-opencode-env-", delete=False
+            ) as env_file:
+                env_file.write(f"OPENCODE_API_KEY={self.api_key}\n")
+                env_path = env_file.name
+            os.chmod(env_path, 0o600)
+            code, _out, err = await _docker(
+                [
+                    self.runtime,
+                    "run",
+                    "-d",
+                    "--rm",
+                    "--name",
+                    self.proxy_name,
+                    "--network",
+                    self.network_name,
+                    "--user",
+                    _host_user(),
+                    "--read-only",
+                    "--tmpfs",
+                    "/tmp:rw,size=32m",
+                    "--env-file",
+                    env_path,
+                    "-v",
+                    f"{PROXY_SCRIPT}:/latch_proxy.py:ro,z",
+                    self.image,
+                    "python3",
+                    "/latch_proxy.py",
+                ],
+                timeout_s=30.0,
+            )
+        finally:
+            if env_path:
+                with contextlib.suppress(OSError):
+                    os.unlink(env_path)
+        if code != 0:
+            await self.stop()
+            raise RuntimeError(f"could not start OpenCode proxy: {err[:300]}")
+        code, _out, err = await _docker(
+            [self.runtime, "network", "connect", "bridge", self.proxy_name]
+        )
+        if code != 0:
+            await self.stop()
+            raise RuntimeError(f"could not connect proxy to bridge: {err[:300]}")
+        for _ in range(100):
+            code, _out, _err = await _docker(
+                [
+                    self.runtime,
+                    "exec",
+                    self.proxy_name,
+                    "python3",
+                    "-c",
+                    "import urllib.request; urllib.request.urlopen("
+                    "'http://127.0.0.1:8080/health', timeout=1)",
+                ],
+                timeout_s=5.0,
+            )
+            if code == 0:
+                self.started = True
+                return
+            await asyncio.sleep(0.1)
+        await self.stop()
+        raise RuntimeError("OpenCode proxy did not become healthy")
+
+    async def stop(self) -> None:
+        await _docker([self.runtime, "rm", "-f", self.proxy_name], timeout_s=15.0)
+        await _docker([self.runtime, "network", "rm", self.network_name], timeout_s=15.0)
+        self.started = False
+
+    def _prepare_home(
+        self, home_dir: Path, *, model: str, effort: str | None
+    ) -> None:
+        if home_dir.exists():
+            shutil.rmtree(home_dir)
+        config_dir = home_dir / "config" / "opencode"
+        cache_dir = home_dir / "cache" / "opencode"
+        config_dir.mkdir(parents=True)
+        cache_dir.mkdir(parents=True)
+        (home_dir / "data").mkdir()
+        (home_dir / "state").mkdir()
+        models_cache = self.cache_dir / "models.json"
+        if models_cache.exists():
+            shutil.copy(models_cache, cache_dir / "models.json")
+        for name in ("package.json", "bun.lock", "version"):
+            source = self.cache_dir / name
+            if source.exists():
+                shutil.copy(source, cache_dir / name)
+        config = {
+            "$schema": "https://opencode.ai/config.json",
+            "providers": {
+                OPENCODE_PROVIDER: {
+                    "settings": {
+                        "baseURL": f"http://{self.proxy_name}:{PROXY_PORT}/v1"
+                    }
+                }
+            },
+        }
+        (config_dir / "opencode.jsonc").write_text(
+            json.dumps(config, indent=2) + "\n", encoding="utf-8"
+        )
+
+    async def run_trial(
+        self,
+        *,
+        workspace: Path,
+        home_dir: Path,
+        model: str,
+        reasoning_effort: str | None,
+        instruction: str,
+        limits: TaskLimits,
+    ) -> OpenCodeRunResult:
+        if not self.started:
+            raise RuntimeError("OpenCodeEnvironment is not started")
+        self._prepare_home(home_dir, model=model, effort=reasoning_effort)
+        model_ref = f"{OPENCODE_PROVIDER}/{model}"
+        if reasoning_effort:
+            model_ref += f"#{reasoning_effort}"
+        container_name = f"latch-opencode-{uuid.uuid4().hex[:12]}"
+        node_modules = self.cache_dir / "node_modules"
+        command = [
+            self.runtime,
+            "run",
+            "--rm",
+            "--name",
+            container_name,
+            "--network",
+            self.network_name,
+            "--user",
+            _host_user(),
+            "--read-only",
+            "--init",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--workdir",
+            "/workspace",
+            "--memory",
+            "1g",
+            "--cpus",
+            "2",
+            "--pids-limit",
+            "512",
+            "--tmpfs",
+            "/tmp:rw,size=64m",
+            "-v",
+            f"{workspace.resolve()}:/workspace:z",
+            "-v",
+            f"{home_dir.resolve()}:/opencode-home:z",
+            "-v",
+            f"{self.binary.resolve()}:/usr/local/bin/opencode:ro,z",
+            "-e",
+            "HOME=/opencode-home",
+            "-e",
+            "XDG_CONFIG_HOME=/opencode-home/config",
+            "-e",
+            "XDG_CACHE_HOME=/opencode-home/cache",
+            "-e",
+            "XDG_DATA_HOME=/opencode-home/data",
+            "-e",
+            "XDG_STATE_HOME=/opencode-home/state",
+            "-e",
+            "OPENCODE_API_KEY=latch-proxy-placeholder",
+        ]
+        if node_modules.exists():
+            command.extend(
+                [
+                    "-v",
+                    f"{node_modules.resolve()}:/opencode-home/cache/opencode/node_modules:ro,z",
+                ]
+            )
+        command.extend(
+            [
+                self.image,
+                "/usr/local/bin/opencode",
+                "run",
+                "--standalone",
+                "--format",
+                "json",
+                "--archived",
+                "--auto",
+                "--model",
+                model_ref,
+                instruction,
+            ]
+        )
+        started = time.monotonic()
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        assert process.stdout is not None and process.stderr is not None
+        stderr_task = asyncio.create_task(process.stderr.read())
+        events_path = home_dir.parent / "opencode-events.jsonl"
+        steps = 0
+        input_tokens = 0
+        output_tokens = 0
+        cached_tokens = 0
+        cost_usd = 0.0
+        tool_error_count = 0
+        session_id: str | None = None
+        stop_reason: str | None = None
+        error: str | None = None
+        deadline = started + limits.timeout_s
+
+        async def read_lines() -> None:
+            nonlocal steps, input_tokens, output_tokens, cached_tokens, cost_usd
+            nonlocal tool_error_count, session_id, stop_reason, error
+            assert process.stdout is not None
+            with events_path.open("w", encoding="utf-8") as handle:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        stop_reason = "max_time"
+                        return
+                    try:
+                        line_bytes = await asyncio.wait_for(
+                            process.stdout.readline(), timeout=remaining
+                        )
+                    except TimeoutError:
+                        stop_reason = "max_time"
+                        return
+                    if not line_bytes:
+                        return
+                    line = line_bytes.decode("utf-8", errors="replace")
+                    handle.write(line)
+                    handle.flush()
+                    stripped = line.strip()
+                    if not stripped.startswith("{"):
+                        continue
+                    try:
+                        event = json.loads(stripped)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if isinstance(event.get("sessionID"), str):
+                        session_id = event["sessionID"]
+                    part = event.get("part")
+                    if not isinstance(part, dict):
+                        continue
+                    event_type = event.get("type")
+                    if event_type == "step_finish":
+                        steps += 1
+                        tokens = part.get("tokens")
+                        if isinstance(tokens, dict):
+                            step_input = int(tokens.get("input") or 0)
+                            step_output = int(tokens.get("output") or 0)
+                            step_reasoning = int(tokens.get("reasoning") or 0)
+                            cache = tokens.get("cache")
+                            step_cached = 0
+                            step_cache_write = 0
+                            if isinstance(cache, dict):
+                                step_cached = int(cache.get("read") or 0)
+                                step_cache_write = int(cache.get("write") or 0)
+                            total_input = step_input + step_cached + step_cache_write
+                            input_tokens += total_input
+                            output_tokens += step_output + step_reasoning
+                            cached_tokens += step_cached
+                            cost_usd += calculate_cost_usd(
+                                model,
+                                TokenUsage(
+                                    input_tokens=total_input,
+                                    output_tokens=step_output + step_reasoning,
+                                    cached_tokens=step_cached,
+                                ),
+                            )
+                        if steps >= limits.max_steps:
+                            stop_reason = "max_steps"
+                            return
+                        if cost_usd >= limits.max_cost_usd:
+                            stop_reason = "max_cost"
+                            return
+                    elif event_type == "tool":
+                        state = part.get("state")
+                        if isinstance(state, dict) and state.get("status") == "error":
+                            tool_error_count += 1
+
+        try:
+            await read_lines()
+            if stop_reason is not None:
+                await _docker(
+                    [self.runtime, "rm", "-f", container_name], timeout_s=10.0
+                )
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(process.wait(), timeout=5.0)
+            else:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(process.wait(), timeout=10.0)
+        except asyncio.CancelledError:
+            await _docker([self.runtime, "rm", "-f", container_name], timeout_s=10.0)
+            with contextlib.suppress(Exception):
+                process.kill()
+            raise
+        finally:
+            with contextlib.suppress(Exception):
+                stderr_bytes = await asyncio.wait_for(stderr_task, timeout=2.0)
+            if not stderr_bytes:
+                stderr_bytes = b""
+            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            (home_dir.parent / "opencode-stderr.txt").write_text(
+                stderr_text, encoding="utf-8"
+            )
+        wall_time_s = time.monotonic() - started
+        code = process.returncode if process.returncode is not None else 1
+        if stop_reason is None:
+            if code == 0:
+                stop_reason = "completed"
+            elif steps == 0:
+                stop_reason = "infra_error"
+                error = stderr_text[:1000] or f"opencode exited with code {code}"
+            else:
+                stop_reason = "model_error"
+                error = stderr_text[:1000] or f"opencode exited with code {code}"
+        return OpenCodeRunResult(
+            stop_reason=stop_reason,
+            steps=steps,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_tokens=cached_tokens,
+            cost_usd=cost_usd,
+            wall_time_s=wall_time_s,
+            tool_error_count=tool_error_count,
+            session_id=session_id,
+            error=error,
+        )
