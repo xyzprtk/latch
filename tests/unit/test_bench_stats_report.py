@@ -5,6 +5,7 @@ from latch_bench.runner import TrialRecord
 from latch_bench.stats import (
     bootstrap_task_interval,
     paired_comparison,
+    slice_summaries,
     summarize,
     task_pass_rates,
 )
@@ -25,6 +26,7 @@ def _record(
     failure: str | None = None,
     family: str = "write_tests",
     split: str = "dev",
+    task_source: str = "project",
 ) -> TrialRecord:
     return TrialRecord(
         task_id=task_id,
@@ -32,6 +34,7 @@ def _record(
         split=split,
         trial=trial,
         configuration=configuration,
+        task_source=task_source,
         fingerprint="fp",
         uncommitted=dirty,
         status=status,  # type: ignore[arg-type]
@@ -247,3 +250,35 @@ def test_html_report_links_trials_and_renders_traces(tmp_path) -> None:  # type:
     assert "tests_fail" in html
     assert "$0.010000" in html
     assert "Median cached tokens" in html
+
+
+def test_slices_report_by_split_family_and_source() -> None:
+    records = [
+        _record("p1", 1, True, cost=0.02, split="dev", family="write_tests"),
+        _record("p2", 1, False, cost=0.06, split="dev", family="write_tests"),
+        _record("p3", 1, True, cost=0.04, split="heldout", family="repair_test"),
+        _record(
+            "r1",
+            1,
+            True,
+            cost=0.08,
+            split="heldout",
+            family="repair_test",
+            task_source="real",
+        ),
+    ]
+    slices = slice_summaries(records, configuration="full", resamples=200)
+    by_key = {(item.dimension, item.value): item for item in slices}
+    assert by_key[("split", "dev")].task_count == 2
+    assert by_key[("split", "dev")].pass_rate == 0.5
+    assert by_key[("split", "dev")].trial_count == 2
+    assert by_key[("split", "dev")].cost_per_trial == 0.04
+    assert by_key[("split", "dev")].cost_per_solved_task == 0.08
+    assert by_key[("source", "real")].task_count == 1
+    assert by_key[("source", "project")].task_count == 3
+    assert by_key[("family", "repair_test")].task_count == 2
+    markdown = render_markdown(records, configurations=["full"], pilot=False)
+    assert "### Slices" in markdown
+    assert "| source | real |" in markdown
+    assert "Cost per solved task" in markdown
+    assert slice_summaries(records, configuration="empty") == ()

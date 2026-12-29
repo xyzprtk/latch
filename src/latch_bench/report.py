@@ -5,8 +5,10 @@ from latch.core.events import Event
 from latch_bench.stats import (
     ConfigSummary,
     PairedComparison,
+    SliceSummary,
     filter_clean,
     paired_comparison,
+    slice_summaries,
     summarize,
 )
 
@@ -31,6 +33,7 @@ def _render_config(
     *,
     pilot: bool,
     meta: dict[str, set[str]] | None = None,
+    slices: Sequence[SliceSummary] = (),
 ) -> list[str]:
     lines = [f"## Configuration: `{summary.configuration}`", ""]
     if meta:
@@ -76,6 +79,29 @@ def _render_config(
             f"- Excluded dirty trials: {summary.excluded_dirty}",
             f"- Infrastructure errors: {summary.infra_errors}",
             "",
+        ]
+    )
+    if slices:
+        lines.extend(
+            [
+                "### Slices",
+                "",
+                "| Dimension | Slice | Tasks | Trials | Pass rate | 95% interval | "
+                "Cost per trial | Cost per solved task |",
+                "|---|---|---:|---:|---:|---|---:|---:|",
+            ]
+        )
+        for item in slices:
+            lines.append(
+                f"| {item.dimension} | {item.value} | {item.task_count} | "
+                f"{item.trial_count} | {_percent(item.pass_rate)} | "
+                f"{_percent(item.ci_low)} to {_percent(item.ci_high)} | "
+                f"{_money(item.cost_per_trial)} | "
+                f"{_money(item.cost_per_solved_task)} |"
+            )
+        lines.append("")
+    lines.extend(
+        [
             "### Results by task",
             "",
             "| Task | Family | Split | Trials | Passed | Pass rate | Avg cost |",
@@ -191,7 +217,14 @@ def render_markdown(
                 if record.reasoning_effort
             },
         }
-        lines.extend(_render_config(summary, pilot=bool(pilot), meta=meta))
+        lines.extend(
+            _render_config(
+                summary,
+                pilot=bool(pilot),
+                meta=meta,
+                slices=slice_summaries(records, configuration=summary.configuration),
+            )
+        )
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -370,6 +403,27 @@ def render_html(
         parts.append(f"<li>Excluded dirty trials: {summary.excluded_dirty}</li>")
         parts.append(f"<li>Infrastructure errors: {summary.infra_errors}</li>")
         parts.append("</ul>")
+
+        slices = slice_summaries(records, configuration=summary.configuration)
+        if slices:
+            parts.append(f'<h3 id="cfg-{slug}-slices">Slices</h3>')
+            parts.append(
+                "<table><thead><tr><th>Dimension</th><th>Slice</th><th>Tasks</th>"
+                "<th>Trials</th><th>Pass rate</th><th>95% interval</th>"
+                "<th>Cost per trial</th><th>Cost per solved task</th>"
+                "</tr></thead><tbody>"
+            )
+            for item in slices:
+                parts.append(
+                    f"<tr><td>{_esc(item.dimension)}</td><td>{_esc(item.value)}</td>"
+                    f'<td class="num">{item.task_count}</td>'
+                    f'<td class="num">{item.trial_count}</td>'
+                    f'<td class="num">{_percent(item.pass_rate)}</td>'
+                    f"<td>{_percent(item.ci_low)} to {_percent(item.ci_high)}</td>"
+                    f'<td class="num">{_money(item.cost_per_trial)}</td>'
+                    f'<td class="num">{_money(item.cost_per_solved_task)}</td></tr>'
+                )
+            parts.append("</tbody></table>")
 
         parts.append(f'<h3 id="cfg-{slug}-tasks">Results by task</h3>')
         parts.append(
