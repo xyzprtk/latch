@@ -282,3 +282,34 @@ def test_slices_report_by_split_family_and_source() -> None:
     assert "| source | real |" in markdown
     assert "Cost per solved task" in markdown
     assert slice_summaries(records, configuration="empty") == ()
+
+
+def test_report_adds_harness_and_model_planned_comparisons() -> None:
+    records = []
+    for model in ("deepseek-v4.1-flash", "glm-5.3-flash"):
+        for harness in ("latch", "opencode"):
+            label = f"{harness}-{model}"
+            for index in range(4):
+                record = _record(
+                    f"t{index}",
+                    1,
+                    passed=(harness == "latch" or model == "glm-5.3-flash"),
+                    cost=0.01 if harness == "latch" else 0.02,
+                    configuration=label,
+                ).model_copy(update={"harness": harness, "model": model})
+                records.append(record)
+    configs = [
+        f"{harness}-{model}"
+        for model in ("deepseek-v4.1-flash", "glm-5.3-flash")
+        for harness in ("latch", "opencode")
+    ]
+    markdown = render_markdown(records, configurations=configs, pilot=False)
+    assert "## Planned comparisons" in markdown
+    assert "OpenCode vs Latch: deepseek-v4.1-flash" in markdown
+    assert "glm-5.3-flash vs deepseek-v4.1-flash (latch)" in markdown
+    assert "glm-5.3-flash vs deepseek-v4.1-flash (opencode)" in markdown
+    from latch_bench.report import render_html
+
+    html = render_html(records, configurations=configs, pilot=False)
+    assert "Planned comparisons" in html
+    assert "OpenCode vs Latch: deepseek-v4.1-flash" in html

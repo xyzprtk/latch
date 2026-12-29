@@ -1,3 +1,4 @@
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
@@ -134,6 +135,122 @@ def _render_config(
     return lines
 
 
+MODEL_ORDER = (
+    "deepseek-v4.1-flash",
+    "glm-5.3-flash",
+    "hy4-flash",
+    "muse-ember-1.1",
+)
+
+
+def _planned_comparisons(
+    records: Sequence["TrialRecord"], selected: Sequence[str]
+) -> list[tuple[str, str, str, PairedComparison]]:
+    by_harness_model: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for name in selected:
+        clean = filter_clean(records, name)
+        harnesses = {record.harness for record in clean}
+        model_names = {record.model for record in clean}
+        if len(harnesses) != 1 or len(model_names) != 1:
+            continue
+        harness = next(iter(harnesses))
+        model = next(iter(model_names))
+        if harness not in ("latch", "opencode") or not model:
+            continue
+        by_harness_model[(harness, model)].append(name)
+    chosen: dict[tuple[str, str], str] = {}
+    for (harness, model), names in by_harness_model.items():
+        preferred = f"{harness}-{model}"
+        if preferred in names:
+            chosen[(harness, model)] = preferred
+        elif len(names) == 1:
+            chosen[(harness, model)] = names[0]
+    result: list[tuple[str, str, str, PairedComparison]] = []
+    ordered_models = [
+        model
+        for model in MODEL_ORDER
+        if ("latch", model) in chosen or ("opencode", model) in chosen
+    ]
+    ordered_models.extend(
+        sorted({model for (_, model) in chosen if model not in ordered_models})
+    )
+    seen_pairs: set[tuple[str, str]] = set()
+    for model in ordered_models:
+        latch = chosen.get(("latch", model))
+        opencode = chosen.get(("opencode", model))
+        if latch and opencode and (latch, opencode) not in seen_pairs:
+            comparison = paired_comparison(
+                filter_clean(records, latch), filter_clean(records, opencode)
+            )
+            if comparison is not None:
+                result.append(
+                    (f"OpenCode vs Latch: {model}", latch, opencode, comparison)
+                )
+                seen_pairs.add((latch, opencode))
+    for harness in ("latch", "opencode"):
+        ordered = [
+            model for model in ordered_models if (harness, model) in chosen
+        ]
+        if len(ordered) < 2:
+            continue
+        base_model = ordered[0]
+        base_name = chosen[(harness, base_model)]
+        for model in ordered[1:]:
+            other_name = chosen[(harness, model)]
+            if (base_name, other_name) in seen_pairs:
+                continue
+            comparison = paired_comparison(
+                filter_clean(records, base_name), filter_clean(records, other_name)
+            )
+            if comparison is not None:
+                result.append(
+                    (
+                        f"{model} vs {base_model} ({harness})",
+                        base_name,
+                        other_name,
+                        comparison,
+                    )
+                )
+                seen_pairs.add((base_name, other_name))
+    return result
+
+
+def _comparison_table_lines(
+    planned: Sequence[tuple[str, str, str, PairedComparison]],
+) -> list[str]:
+    lines = [
+        "## Planned comparisons",
+        "",
+        "Differences are compared minus baseline. Positive cost means the compared "
+        "configuration was more expensive.",
+        "",
+        "| Comparison | Baseline | Compared | Tasks | Pass diff | Pass 95% interval | "
+        "Pass result | Cost diff | Cost 95% interval | Cost result |",
+        "|---|---|---|---:|---:|---|---|---:|---|---|",
+    ]
+    for label, baseline, compared, comparison in planned:
+        pass_outcome = (
+            "real difference"
+            if comparison.is_real
+            else "not measurable at this sample size"
+        )
+        cost_outcome = (
+            "real difference"
+            if comparison.cost_is_real
+            else "not measurable at this sample size"
+        )
+        lines.append(
+            f"| {label} | {baseline} | {compared} | {comparison.tasks} | "
+            f"{comparison.mean_difference:+.3f} | "
+            f"[{comparison.ci_low:+.3f}, {comparison.ci_high:+.3f}] | "
+            f"{pass_outcome} | ${comparison.cost_mean_difference:+.6f} | "
+            f"[${comparison.cost_ci_low:+.6f}, ${comparison.cost_ci_high:+.6f}] | "
+            f"{cost_outcome} |"
+        )
+    lines.append("")
+    return lines
+
+
 def render_markdown(
     records: Sequence["TrialRecord"],
     *,
@@ -200,6 +317,9 @@ def render_markdown(
                 f"{cost_outcome} |"
             )
         lines.append("")
+    planned = _planned_comparisons(records, selected)
+    if planned:
+        lines.extend(_comparison_table_lines(planned))
     for summary in summaries:
         config_records = [
             record
@@ -350,6 +470,43 @@ def render_html(
                     f"<td>{_esc(cost_result)}</td></tr>"
                 )
             parts.append("</tbody></table></section>")
+
+    planned = _planned_comparisons(records, selected)
+    if planned:
+        parts.extend(
+            [
+                "<section><h2>Planned comparisons</h2>",
+                '<p class="muted">Differences are compared minus baseline. Positive cost '
+                "means the compared configuration was more expensive.</p>",
+                "<table><thead><tr><th>Comparison</th><th>Baseline</th><th>Compared</th>"
+                "<th>Tasks</th><th>Pass diff</th><th>Pass 95% interval</th>"
+                "<th>Pass result</th><th>Cost diff</th><th>Cost 95% interval</th>"
+                "<th>Cost result</th></tr></thead><tbody>",
+            ]
+        )
+        for label, baseline, compared, comparison in planned:
+            pass_result = (
+                "real difference"
+                if comparison.is_real
+                else "not measurable at this sample size"
+            )
+            cost_result = (
+                "real difference"
+                if comparison.cost_is_real
+                else "not measurable at this sample size"
+            )
+            parts.append(
+                f"<tr><td>{_esc(label)}</td><td>{_esc(baseline)}</td>"
+                f'<td><a href="#cfg-{_slug(compared)}">{_esc(compared)}</a></td>'
+                f'<td class="num">{comparison.tasks}</td>'
+                f'<td class="num">{comparison.mean_difference:+.3f}</td>'
+                f"<td>[{comparison.ci_low:+.3f}, {comparison.ci_high:+.3f}]</td>"
+                f"<td>{_esc(pass_result)}</td>"
+                f'<td class="num">${comparison.cost_mean_difference:+.6f}</td>'
+                f"<td>[${comparison.cost_ci_low:+.6f}, ${comparison.cost_ci_high:+.6f}]</td>"
+                f"<td>{_esc(cost_result)}</td></tr>"
+            )
+        parts.append("</tbody></table></section>")
 
     for summary in summaries:
         slug = _slug(summary.configuration)
