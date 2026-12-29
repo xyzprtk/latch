@@ -91,6 +91,10 @@ class ProviderError(ModelError):
         self.status_code = status_code
 
 
+class ContextLengthError(ProviderError):
+    pass
+
+
 class UsageLimitError(ModelError):
     pass
 
@@ -102,6 +106,7 @@ class ModelClient(Protocol):
 __all__ = [
     "AttemptFailed",
     "AttemptStarted",
+    "ContextLengthError",
     "Finished",
     "ModelClient",
     "ModelError",

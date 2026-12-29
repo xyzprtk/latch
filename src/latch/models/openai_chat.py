@@ -15,6 +15,7 @@ from latch.core.messages import (
 )
 from latch.models.base import (
     AttemptStarted,
+    ContextLengthError,
     Finished,
     ModelRequest,
     ProviderError,
@@ -232,6 +233,8 @@ class OpenAIChatClient:
     async def _raise_for_response(self, response: httpx.Response) -> None:
         status = response.status_code
         message = _extract_error(response.text)
+        if status == 400 and _looks_like_context_length(message):
+            raise ContextLengthError(f"Provider context limit: {message}")
         if status == 429:
             if _looks_like_usage_limit(message) or await self._usage_is_rate_limited():
                 raise UsageLimitError(f"OpenCode Go usage limit reached: {message}")
@@ -276,4 +279,20 @@ def _looks_like_usage_limit(message: str) -> bool:
     return any(
         phrase in lowered
         for phrase in ("usage limit", "allowance", "subscription", "limit reached")
+    )
+
+
+def _looks_like_context_length(message: str) -> bool:
+    lowered = message.lower()
+    return any(
+        phrase in lowered
+        for phrase in (
+            "context length",
+            "context_length_exceeded",
+            "maximum context",
+            "too many tokens",
+            "reduce the length",
+            "prompt is too long",
+            "context window",
+        )
     )

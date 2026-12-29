@@ -10,6 +10,7 @@ from latch.sandbox.base import (
     ExecResult,
     SandboxFileError,
     SandboxPathError,
+    hash_workspace,
     resolve_workspace_path,
 )
 
@@ -98,6 +99,9 @@ class LocalSandbox:
             resolved.write_bytes(data)
 
         await asyncio.to_thread(write)
+
+    async def state_hash(self) -> str:
+        return await asyncio.to_thread(hash_workspace, self.workspace)
 
     async def close(self) -> None:
         return None

@@ -1,6 +1,7 @@
 from latch.models.base import (
     AttemptFailed,
     AttemptStarted,
+    ContextLengthError,
     Finished,
     ModelClient,
     ModelError,
@@ -19,6 +20,7 @@ from latch.models.base import (
 __all__ = [
     "AttemptFailed",
     "AttemptStarted",
+    "ContextLengthError",
     "Finished",
     "ModelClient",
     "ModelError",

@@ -5,6 +5,7 @@ from latch.sandbox.base import (
     SandboxFileError,
     SandboxInfraError,
     SandboxPathError,
+    hash_workspace,
     resolve_workspace_path,
 )
 from latch.sandbox.container import ContainerSandbox, container_run_args
@@ -33,6 +34,7 @@ __all__ = [
     "container_run_args",
     "create_session_workspace",
     "diff_workspace",
+    "hash_workspace",
     "resolve_workspace_path",
     "session_paths",
 ]

@@ -1,6 +1,24 @@
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+HASH_IGNORED_NAMES = {
+    ".git",
+    ".latch",
+    ".latch-grade",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".hypothesis",
+    ".tox",
+    "node_modules",
+    ".coverage",
+    "htmlcov",
+}
 
 
 class SandboxError(RuntimeError):
@@ -35,7 +53,27 @@ class Sandbox(Protocol):
 
     async def write_file(self, path: str, data: bytes) -> None: ...
 
+    async def state_hash(self) -> str: ...
+
     async def close(self) -> None: ...
+
+
+def hash_workspace(workspace: Path) -> str:
+    root = Path(workspace).resolve()
+    digest = hashlib.sha256()
+    if not root.exists():
+        return digest.hexdigest()
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if any(part in HASH_IGNORED_NAMES for part in relative.parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        digest.update(relative.as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def resolve_workspace_path(workspace: Path, path: str) -> Path:

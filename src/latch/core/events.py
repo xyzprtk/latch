@@ -93,6 +93,15 @@ class ContextEditedEvent(EventBase):
     description: str
     tokens_before: int
     tokens_after: int
+    summary: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    cost_usd: float = 0.0
+    usage_estimated: bool = False
+    cleared_tool_call_ids: list[str] = Field(default_factory=list)
+    compacted_start_index: int | None = None
+    summary_message: str | None = None
 
 
 class ErrorEvent(EventBase):
