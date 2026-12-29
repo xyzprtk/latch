@@ -69,6 +69,10 @@ class Task:
     mutants: tuple[Path, ...]
     benign: tuple[Path, ...]
     baseline: BaselineMetrics | None
+    source_url: str | None = None
+    source_commit: str | None = None
+    license: str | None = None
+    source_files: tuple[str, ...] = ()
 
 
 def _fraction(table: dict[str, object], key: str, default: float) -> float:
@@ -168,6 +172,28 @@ def load_task(task_dir: Path) -> Task:
         raise TaskError(f"Reproduce-bug task {task_id} is missing hidden/fixed.patch")
     mutant_paths = tuple(sorted((hidden_dir / "mutants").glob("*.patch")))
     benign_paths = tuple(sorted((hidden_dir / "benign").glob("*.patch")))
+    source_table = data.get("source") or {}
+    if not isinstance(source_table, dict):
+        raise TaskError(f"Task {task_id} source must be a table")
+    source_url = source_table.get("url")
+    source_commit = source_table.get("commit")
+    license_name = source_table.get("license")
+    source_files_raw = source_table.get("files") or []
+    for label, value in (
+        ("url", source_url),
+        ("commit", source_commit),
+        ("license", license_name),
+    ):
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise TaskError(f"Task {task_id} source {label} must be a non-empty string")
+    if not isinstance(source_files_raw, list) or not all(
+        isinstance(item, str) and item for item in source_files_raw
+    ):
+        raise TaskError(f"Task {task_id} source files must be a list of strings")
+    if source_table and not (source_url and source_commit and license_name):
+        raise TaskError(
+            f"Task {task_id} source table needs url, commit, and license"
+        )
     baseline_path = hidden_dir / "baseline.json"
     baseline: BaselineMetrics | None = None
     if baseline_path.is_file():
@@ -195,6 +221,10 @@ def load_task(task_dir: Path) -> Task:
         mutants=mutant_paths,
         benign=benign_paths,
         baseline=baseline,
+        source_url=source_url if isinstance(source_url, str) else None,
+        source_commit=source_commit if isinstance(source_commit, str) else None,
+        license=license_name if isinstance(license_name, str) else None,
+        source_files=tuple(str(item) for item in source_files_raw),
     )
 
 

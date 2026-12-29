@@ -256,3 +256,119 @@ async def test_rotating_session_client_changes_session_each_request() -> None:
     assert first_id.startswith("stable-")
     assert second_id.startswith("stable-")
     await client.aclose()
+
+
+def test_runner_records_harness_model_and_effort(tmp_path: Path) -> None:
+    from latch_bench.opencode_harness import OpenCodeRunResult
+    from latch_bench.runner import RunnerConfig, _RunTotals
+    from latch_bench.task import load_tasks
+
+    task = load_tasks()[0]
+    runner = FakeRunner(
+        [task],
+        RunnerConfig(
+            configuration="full",
+            harness="opencode",
+            model="muse-ember-1.1",
+            reasoning_effort="max",
+            label="opencode-muse-max",
+        ),
+        results_path=tmp_path / "trials.jsonl",
+        state_dir=tmp_path / "state",
+        responder=lambda plan: _record(plan),
+    )
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    record = runner._build_record(
+        plan=plan,
+        status="complete",
+        passed=True,
+        component_scores={},
+        failure_category=None,
+        totals=_RunTotals("completed", 1, 100, 10, 20, 0.001, 1.0),
+        tool_error_count=0,
+        session_id="s1",
+        database_path=None,
+        workspace_path=str(tmp_path),
+    )
+    assert record.harness == "opencode"
+    assert record.model == "muse-ember-1.1"
+    assert record.reasoning_effort == "max"
+    assert record.configuration == "opencode-muse-max"
+    assert OpenCodeRunResult is not None
+
+
+async def test_opencode_trial_builds_record_and_uses_harness_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from latch_bench.grader import GradeResult
+    from latch_bench.opencode_harness import OpenCodeRunResult
+    from latch_bench.runner import (
+        EvalRunner,
+        RunnerConfig,
+        TrialPlan,
+    )
+    from latch_bench.task import load_tasks
+
+    task = load_tasks()[0]
+    runner = EvalRunner(
+        [task],
+        RunnerConfig(
+            configuration="full",
+            harness="opencode",
+            model="muse-ember-1.1",
+            reasoning_effort="max",
+            label="opencode-muse-max",
+        ),
+        results_path=tmp_path / "trials.jsonl",
+        state_dir=tmp_path / "state",
+        api_key="test-key",
+    )
+    runner._fingerprint_for = lambda _task: Fingerprint(  # type: ignore[method-assign]
+        value="fp", dirty=False, components={}
+    )
+
+    class FakeEnv:
+        def __init__(self) -> None:
+            self.workspace = None
+
+        async def run_trial(self, **kwargs):  # type: ignore[no-untyped-def]
+            self.workspace = Path(kwargs["workspace"])
+            (self.workspace / "edited.txt").write_text("ok\n", encoding="utf-8")
+            return OpenCodeRunResult(
+                stop_reason="completed",
+                steps=2,
+                input_tokens=100,
+                output_tokens=20,
+                cached_tokens=10,
+                cost_usd=0.001,
+                wall_time_s=1.5,
+                tool_error_count=1,
+                session_id="osess",
+                error=None,
+            )
+
+    async def fake_grade(plan, workspace):  # type: ignore[no-untyped-def]
+        return GradeResult(True, None, {"ok": True})
+
+    env = FakeEnv()
+    runner._opencode_env = env  # type: ignore[assignment]
+    monkeypatch.setattr(runner, "_grade_workspace", fake_grade)
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    record = await runner._run_opencode_trial(plan)
+    assert record.harness == "opencode"
+    assert record.model == "muse-ember-1.1"
+    assert record.reasoning_effort == "max"
+    assert record.session_id == "osess"
+    assert record.passed is True
+    assert record.steps == 2
+    assert record.tool_error_count == 1
+    assert record.database_path is None
+    assert env.workspace is not None and (env.workspace / "edited.txt").exists()

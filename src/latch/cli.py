@@ -67,6 +67,7 @@ from latch_bench.runner import (
     Configuration,
     EvalPaused,
     EvalRunner,
+    HarnessName,
     RunnerConfig,
     TrialRecord,
     load_records,
@@ -122,6 +123,7 @@ def _settings_from_options(
     max_time: float | None,
     max_output_tokens: int | None,
     context_window: int | None,
+    reasoning_effort: str | None,
     clearing: bool | None,
     compaction: bool | None,
     doom_loop: bool | None,
@@ -143,6 +145,11 @@ def _settings_from_options(
             context_window
             if context_window is not None
             else base.context_window_tokens
+        ),
+        reasoning_effort=(
+            reasoning_effort
+            if reasoning_effort is not None
+            else base.reasoning_effort
         ),
         clearing_enabled=clearing if clearing is not None else base.clearing_enabled,
         compaction_enabled=(
@@ -280,6 +287,7 @@ async def _run_task(
             config_snapshot=snapshot,
             max_output_tokens=settings.max_output_tokens,
             temperature=settings.temperature,
+            reasoning_effort=settings.reasoning_effort,
             on_text=on_text,
             context_config=ContextConfig(
                 window_tokens=settings.context_window_tokens,
@@ -337,6 +345,10 @@ def run(
         int | None,
         typer.Option("--context-window", min=1, help="Context window budget in tokens."),
     ] = None,
+    reasoning_effort: Annotated[
+        str | None,
+        typer.Option("--reasoning-effort", help="Model reasoning effort level."),
+    ] = None,
     clearing: Annotated[
         bool | None, typer.Option("--clearing/--no-clearing", help="Clear old tool results.")
     ] = None,
@@ -372,6 +384,7 @@ def run(
         max_time=max_time,
         max_output_tokens=max_output_tokens,
         context_window=context_window,
+        reasoning_effort=reasoning_effort,
         clearing=clearing,
         compaction=compaction,
         doom_loop=doom_loop,
@@ -444,6 +457,8 @@ async def _resume_task(
         if isinstance(raw_temperature, (int, float))
         else None
     )
+    raw_effort = config.get("reasoning_effort")
+    reasoning_effort = raw_effort if isinstance(raw_effort, str) and raw_effort else None
     sandbox = ContainerSandbox(
         workspace=paths.workspace,
         artifacts_dir=paths.artifacts,
@@ -483,6 +498,7 @@ async def _resume_task(
             config_snapshot=config,
             max_output_tokens=max_output_tokens,
             temperature=temperature,
+            reasoning_effort=reasoning_effort,
             on_text=on_text,
             resume=True,
             context_config=ContextConfig(
@@ -711,6 +727,7 @@ async def _chat_turn(
             config_snapshot=snapshot,
             max_output_tokens=settings.max_output_tokens,
             temperature=settings.temperature,
+            reasoning_effort=settings.reasoning_effort,
             on_text=on_text,
             resume=resume,
             new_user_message=resume,
@@ -767,6 +784,10 @@ def chat(
         int | None,
         typer.Option("--context-window", min=1, help="Context window budget in tokens."),
     ] = None,
+    reasoning_effort: Annotated[
+        str | None,
+        typer.Option("--reasoning-effort", help="Model reasoning effort level."),
+    ] = None,
     clearing: Annotated[
         bool | None, typer.Option("--clearing/--no-clearing", help="Clear old tool results.")
     ] = None,
@@ -802,6 +823,7 @@ def chat(
         max_time=max_time,
         max_output_tokens=max_output_tokens,
         context_window=context_window,
+        reasoning_effort=reasoning_effort,
         clearing=clearing,
         compaction=compaction,
         doom_loop=doom_loop,
@@ -966,6 +988,14 @@ def eval_run(
             help="Keep a stable session id for prompt caching.",
         ),
     ] = True,
+    harness: Annotated[
+        str,
+        typer.Option("--harness", help="Agent harness to run: latch or opencode."),
+    ] = "latch",
+    reasoning_effort: Annotated[
+        str | None,
+        typer.Option("--reasoning-effort", help="Model reasoning effort level."),
+    ] = None,
     tasks_dir: Annotated[
         Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
     ] = Path("bench/tasks"),
@@ -975,6 +1005,9 @@ def eval_run(
         raise typer.Exit(code=2)
     if split not in ("dev", "heldout", "all"):
         typer.echo("--split must be dev, heldout, or all", err=True)
+        raise typer.Exit(code=2)
+    if harness not in ("latch", "opencode"):
+        typer.echo("--harness must be latch or opencode", err=True)
         raise typer.Exit(code=2)
     try:
         tasks = load_tasks(tasks_dir)
@@ -1013,6 +1046,11 @@ def eval_run(
     resolved_doom = (
         doom_loop if doom_loop is not None else base_settings.doom_loop_enabled
     )
+    resolved_effort = (
+        reasoning_effort
+        if reasoning_effort is not None
+        else base_settings.reasoning_effort
+    )
     api_key: str | None = None
     if configuration != "noop":
         try:
@@ -1034,6 +1072,8 @@ def eval_run(
             compaction_enabled=resolved_compaction,
             doom_loop_enabled=resolved_doom,
             cache_hygiene=cache_hygiene,
+            harness=cast(HarnessName, harness),
+            reasoning_effort=resolved_effort,
         ),
         results_path=results,
         state_dir=state_dir or default_state_dir(),

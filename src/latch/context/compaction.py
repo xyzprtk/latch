@@ -287,6 +287,7 @@ def build_summary_request(
     older_messages: list[Message],
     session_id: str,
     max_output_tokens: int = 1024,
+    reasoning_effort: str | None = None,
 ) -> ModelRequest:
     transcript_parts = []
     for message in older_messages:
@@ -316,5 +317,6 @@ def build_summary_request(
         tools=[],
         max_output_tokens=max_output_tokens,
         temperature=None,
+        reasoning_effort=reasoning_effort,
         session_id=session_id,
     )

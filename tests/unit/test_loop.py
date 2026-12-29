@@ -1365,3 +1365,24 @@ async def test_long_task_overflows_without_context_management_and_completes_with
         isinstance(event, ErrorEvent) and event.kind == "context_overflow"
         for event in overflow_events
     )
+
+
+@pytest.mark.asyncio
+async def test_reasoning_effort_is_sent_on_model_requests(tmp_path: Path) -> None:
+    scripted = ScriptedModel([ScriptedReply(text="done")])
+    log = SessionStore(tmp_path / "effort.db", session_id="effort")
+    await run_loop(
+        log=log,
+        user_task="task",
+        model="deepseek-v4.1-flash",
+        client=scripted,
+        tools=ToolRegistry([EchoTool()]),
+        sandbox=LocalSandbox(tmp_path / "workspace"),
+        artifacts_dir=tmp_path / "artifacts",
+        system_prompt=SYSTEM_PROMPT,
+        limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
+        config_snapshot={"reasoning_effort": "max"},
+        max_output_tokens=256,
+        reasoning_effort="max",
+    )
+    assert scripted.requests[0].reasoning_effort == "max"

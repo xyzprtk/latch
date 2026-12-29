@@ -21,6 +21,16 @@ MODEL_PRICES: dict[str, ModelPrice] = {
         cached_input_per_million=0.03,
         output_per_million=0.50,
     ),
+    "hy4-flash": ModelPrice(
+        input_per_million=0.07,
+        cached_input_per_million=0.003,
+        output_per_million=0.281,
+    ),
+    "muse-ember-1.1": ModelPrice(
+        input_per_million=0.07,
+        cached_input_per_million=0.002,
+        output_per_million=0.35,
+    ),
 }
 
 
