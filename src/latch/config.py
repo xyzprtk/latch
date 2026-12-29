@@ -11,6 +11,7 @@ DEFAULT_MAX_STEPS = 20
 DEFAULT_MAX_COST_USD = 0.50
 DEFAULT_MAX_TIME_S = 300.0
 DEFAULT_MAX_OUTPUT_TOKENS = 2048
+DEFAULT_CONTEXT_WINDOW_TOKENS = 1_000_000
 DEFAULT_SANDBOX_IMAGE = "latch-bench/py312:dev"
 DEFAULT_SANDBOX_RUNTIME = "docker"
 API_KEY_ENV = "OPENCODE_API_KEY"
@@ -35,6 +36,10 @@ class Settings:
     temperature: float | None = None
     sandbox_image: str = DEFAULT_SANDBOX_IMAGE
     sandbox_runtime: str = DEFAULT_SANDBOX_RUNTIME
+    context_window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS
+    clearing_enabled: bool = True
+    compaction_enabled: bool = True
+    doom_loop_enabled: bool = True
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -48,6 +53,10 @@ class Settings:
             "temperature": self.temperature,
             "sandbox_image": self.sandbox_image,
             "sandbox_runtime": self.sandbox_runtime,
+            "context_window_tokens": self.context_window_tokens,
+            "clearing_enabled": self.clearing_enabled,
+            "compaction_enabled": self.compaction_enabled,
+            "doom_loop_enabled": self.doom_loop_enabled,
         }
 
 

@@ -1,6 +1,7 @@
 import asyncio
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from latch.config import (
     default_state_dir,
     read_api_key,
 )
+from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.core.events import (
     SessionFinishedEvent,
@@ -27,7 +29,7 @@ from latch.core.limits import Limits
 from latch.core.loop import run_loop
 from latch.core.messages import ToolDefinition
 from latch.core.session import SessionStore
-from latch.models.base import UsageLimitError
+from latch.models.base import ModelClient, ModelRequest, StreamEvent, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
 from latch.permissions.policy import PermissionPolicy
 from latch.sandbox.base import SandboxInfraError
@@ -68,6 +70,28 @@ class RunnerConfig:
     runtime: str = "docker"
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     temperature: float | None = None
+    label: str | None = None
+    clearing_enabled: bool = True
+    compaction_enabled: bool = True
+    doom_loop_enabled: bool = True
+    cache_hygiene: bool = True
+
+
+class RotatingSessionClient:
+    def __init__(self, inner: ModelClient) -> None:
+        self._inner = inner
+
+    async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+        varied = request.model_copy(
+            update={"session_id": f"{request.session_id}-{uuid.uuid4().hex}"}
+        )
+        async for event in self._inner.complete(varied):
+            yield event
+
+    async def aclose(self) -> None:
+        close = getattr(self._inner, "aclose", None)
+        if close is not None:
+            await close()
 
 
 class TrialRecord(BaseModel):
@@ -211,6 +235,12 @@ class EvalRunner:
             max_output_tokens=self.config.max_output_tokens,
             temperature=self.config.temperature,
             configuration=self.config.configuration,
+            features={
+                "clearing": self.config.clearing_enabled,
+                "compaction": self.config.compaction_enabled,
+                "doom_loop": self.config.doom_loop_enabled,
+                "cache_hygiene": self.config.cache_hygiene,
+            },
             runtime=self.config.runtime,
             repo_root=self.repo_root,
             image_digest=self._image_digits.get(task.image),
@@ -314,7 +344,7 @@ class EvalRunner:
             family=plan.task.family,
             split=plan.task.split,
             trial=plan.trial,
-            configuration=self.config.configuration,
+            configuration=self.config.label or self.config.configuration,
             fingerprint=plan.fingerprint.value,
             uncommitted=plan.fingerprint.dirty,
             status=status,
@@ -433,14 +463,19 @@ class EvalRunner:
             runtime=self.config.runtime,
         )
         await sandbox.start()
-        client: OpenAIChatClient | None = None
+        client: OpenAIChatClient | RotatingSessionClient | None = None
         result = None
         try:
-            client = OpenAIChatClient(
+            raw_client = OpenAIChatClient(
                 api_key=self._api_key_value(),
                 base_url=DEFAULT_BASE_URL,
                 usage_url=DEFAULT_USAGE_URL,
                 timeout_s=60.0,
+            )
+            client = (
+                raw_client
+                if self.config.cache_hygiene
+                else RotatingSessionClient(raw_client)
             )
             result = await run_loop(
                 log=store,
@@ -458,7 +493,7 @@ class EvalRunner:
                     max_time_s=plan.task.limits.timeout_s,
                 ),
                 config_snapshot={
-                    "configuration": self.config.configuration,
+                    "configuration": self.config.label or self.config.configuration,
                     "model": self.config.model,
                     "task_id": plan.task.id,
                     "trial": plan.trial,
@@ -467,6 +502,12 @@ class EvalRunner:
                 max_output_tokens=self.config.max_output_tokens,
                 temperature=self.config.temperature,
                 resume=bool(store.events()),
+                context_config=ContextConfig(
+                    window_tokens=plan.task.limits.context_window_tokens,
+                    clear_enabled=self.config.clearing_enabled,
+                    compact_enabled=self.config.compaction_enabled,
+                ),
+                doom_loop_enabled=self.config.doom_loop_enabled,
             )
         finally:
             if client is not None:

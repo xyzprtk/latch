@@ -232,3 +232,27 @@ async def test_run_marks_dirty_and_runs_concurrently(tmp_path: Path) -> None:
     assert all(record.uncommitted for record in written)
     assert all(record.passed is False for record in written)
     assert len(load_records(results)) == 4
+
+
+async def test_rotating_session_client_changes_session_each_request() -> None:
+    from latch.models.base import ModelRequest
+    from latch.models.scripted import ScriptedModel, ScriptedReply
+    from latch_bench.runner import RotatingSessionClient
+
+    inner = ScriptedModel([ScriptedReply(text="one"), ScriptedReply(text="two")])
+    client = RotatingSessionClient(inner)
+    request = ModelRequest(
+        model="deepseek-v4.1-flash",
+        messages=[],
+        session_id="stable",
+    )
+    for _ in range(2):
+        events = [event async for event in client.complete(request)]
+        assert events
+    assert len(inner.requests) == 2
+    first_id = inner.requests[0].session_id
+    second_id = inner.requests[1].session_id
+    assert first_id != second_id
+    assert first_id.startswith("stable-")
+    assert second_id.startswith("stable-")
+    await client.aclose()

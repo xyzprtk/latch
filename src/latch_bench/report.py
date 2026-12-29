@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from latch_bench.stats import ConfigSummary, summarize
+from latch_bench.stats import ConfigSummary, filter_clean, paired_comparison, summarize
 
 if TYPE_CHECKING:
     from latch_bench.runner import TrialRecord
@@ -48,6 +48,7 @@ def _render_config(summary: ConfigSummary, *, pilot: bool) -> list[str]:
             f"- Cost per solved task: {_money(summary.cost_per_solved_task)}",
             f"- Median steps: {_number(summary.median_steps)}",
             f"- Median tokens: {_number(summary.median_tokens)}",
+            f"- Median cached tokens: {_number(summary.median_cached_tokens)}",
             f"- Median wall time: {_number(summary.median_wall_time_s)} s",
             f"- Excluded dirty trials: {summary.excluded_dirty}",
             f"- Infrastructure errors: {summary.infra_errors}",
@@ -104,6 +105,51 @@ def render_markdown(
         lines.append(
             "Pilot report: small sample size. All intervals resample tasks, not individual trials."
         )
+        lines.append("")
+    if len(selected) > 1:
+        base_name = selected[0]
+        base_records = filter_clean(records, base_name)
+        lines.extend(
+            [
+                "## Configuration comparisons",
+                "",
+                "Differences are compared configuration minus baseline. Positive cost "
+                "means the compared configuration was more expensive.",
+                "",
+                "| Baseline | Compared | Tasks | Pass diff | Pass 95% interval | "
+                "Pass result | Cost diff | Cost 95% interval | Cost result |",
+                "|---|---|---:|---:|---|---|---:|---|---|",
+            ]
+        )
+        for other_name in selected[1:]:
+            comparison = paired_comparison(
+                base_records, filter_clean(records, other_name)
+            )
+            if comparison is None:
+                lines.append(
+                    f"| {base_name} | {other_name} | 0 | n/a | n/a | no shared tasks "
+                    "| n/a | n/a | no shared tasks |"
+                )
+                continue
+            pass_outcome = (
+                "real difference"
+                if comparison.is_real
+                else "not measurable at this sample size"
+            )
+            cost_outcome = (
+                "real difference"
+                if comparison.cost_is_real
+                else "not measurable at this sample size"
+            )
+            lines.append(
+                f"| {base_name} | {other_name} | {comparison.tasks} | "
+                f"{comparison.mean_difference:+.3f} | "
+                f"[{comparison.ci_low:+.3f}, {comparison.ci_high:+.3f}] | "
+                f"{pass_outcome} | "
+                f"${comparison.cost_mean_difference:+.6f} | "
+                f"[${comparison.cost_ci_low:+.6f}, ${comparison.cost_ci_high:+.6f}] | "
+                f"{cost_outcome} |"
+            )
         lines.append("")
     for summary in summaries:
         lines.extend(_render_config(summary, pilot=bool(pilot)))

@@ -218,3 +218,71 @@ def test_cli_eval_report_prints_and_writes_markdown(tmp_path: Path) -> None:
     assert "demo-task" in result.output
     assert output.exists()
     assert "Pass rate:" in output.read_text(encoding="utf-8")
+
+
+def test_cli_resume_uses_same_workspace_and_new_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    FakeContainerSandbox.kwargs_seen = []
+    FakeClient.kwargs_seen = []
+    FakeClient.replies = [
+        ScriptedReply(
+            tool_calls=[
+                tool_call(
+                    "write_file",
+                    {"path": "new.txt", "content": "created\n"},
+                    call_id="c1",
+                )
+            ],
+            finish_reason="tool_calls",
+        ),
+        RuntimeError("simulated crash"),
+    ]
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    crashed = _invoke(tmp_path, source, [])
+    assert crashed.exit_code != 0
+    assert not (source / "new.txt").exists()
+
+    db = tmp_path / "state" / "latch.db"
+    conn = sqlite3.connect(db)
+    session_id = conn.execute("SELECT DISTINCT session_id FROM events").fetchone()[0]
+    event_types = [
+        row[0] for row in conn.execute("SELECT event_type FROM events ORDER BY seq")
+    ]
+    conn.close()
+    assert "session_finished" not in event_types
+    workspace = tmp_path / "state" / "sessions" / session_id / "workspace"
+    assert (workspace / "new.txt").read_text(encoding="utf-8") == "created\n"
+
+    FakeClient.replies = [ScriptedReply(text="resumed and finished")]
+    runner = CliRunner()
+    resumed = runner.invoke(
+        cli.app,
+        [
+            "resume",
+            session_id,
+            "--state-dir",
+            str(tmp_path / "state"),
+            "--apply",
+        ],
+        env={"OPENCODE_API_KEY": "test-key"},
+    )
+    assert resumed.exit_code == 0, resumed.output
+    assert "resumed and finished" in resumed.output
+    assert "Applied 1 changed paths" in resumed.output
+    assert (source / "new.txt").read_text(encoding="utf-8") == "created\n"
+    assert len(FakeContainerSandbox.kwargs_seen) == 2
+    assert FakeContainerSandbox.kwargs_seen[0]["workspace"] == workspace
+    assert FakeContainerSandbox.kwargs_seen[1]["workspace"] == workspace
+
+    again = runner.invoke(
+        cli.app,
+        ["resume", session_id, "--state-dir", str(tmp_path / "state")],
+        env={"OPENCODE_API_KEY": "test-key"},
+    )
+    assert again.exit_code == 1
+    assert "Session already completed." in again.output
