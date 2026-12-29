@@ -1,3 +1,3 @@
 """Latch, an AI agent harness for Python test-suite work."""
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
