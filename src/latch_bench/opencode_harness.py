@@ -518,9 +518,12 @@ class OpenCodeEnvironment:
                         if cost_usd >= limits.max_cost_usd:
                             stop_reason = "max_cost"
                             return
-                    elif event_type == "tool":
+                    elif event_type in ("tool", "tool_use"):
                         state = part.get("state")
-                        if isinstance(state, dict) and state.get("status") == "error":
+                        if isinstance(state, dict) and state.get("status") in (
+                            "error",
+                            "failed",
+                        ):
                             tool_error_count += 1
 
         try:

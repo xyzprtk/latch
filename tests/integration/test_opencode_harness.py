@@ -36,6 +36,8 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
     fake.write_text(
         "#!/bin/sh\n"
         "echo '{\"type\":\"step_start\",\"sessionID\":\"fake-session\"}'\n"
+        "echo '{\"type\":\"tool_use\",\"sessionID\":\"fake-session\","
+        "\"part\":{\"type\":\"tool\",\"state\":{\"status\":\"error\"}}}'\n"
         "echo '{\"type\":\"step_finish\",\"sessionID\":\"fake-session\","
         "\"part\":{\"type\":\"step-finish\",\"reason\":\"stop\","
         "\"tokens\":{\"input\":100,\"output\":10,\"reasoning\":5,"
@@ -89,6 +91,7 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
     assert result.cached_tokens == 20
     assert result.output_tokens == 15
     assert result.cost_usd > 0
+    assert result.tool_error_count == 1
     assert result.session_id == "fake-session"
     assert (workspace / "edited.txt").read_text() == "edited\n"
     assert (home.parent / "opencode-events.jsonl").exists()
