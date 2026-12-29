@@ -8,18 +8,25 @@ import pytest
 from latch.sandbox.base import SandboxInfraError
 from latch.sandbox.container import ContainerSandbox
 
+
+def _skip_or_fail(message: str) -> None:
+    if os.environ.get("CI"):
+        pytest.fail(message)
+    pytest.skip(message)
+
+
 IMAGE = "latch-bench/py312:dev"
 
 
 def _require_container_image() -> None:
     if shutil.which("docker") is None:
-        pytest.skip("docker is not installed")
+        _skip_or_fail("docker is not installed")
     if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
-        pytest.skip("docker daemon is not running")
+        _skip_or_fail("docker daemon is not running")
     if subprocess.run(
         ["docker", "image", "inspect", IMAGE], capture_output=True
     ).returncode != 0:
-        pytest.skip(f"sandbox image {IMAGE} is not built")
+        _skip_or_fail(f"sandbox image {IMAGE} is not built")
 
 
 async def test_container_sandbox_isolation_limits_and_timeout(tmp_path: Path) -> None:
