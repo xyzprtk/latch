@@ -1,0 +1,7 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -354,3 +354,4 @@
+             return type_conv(value).__format__(fmt)
+ 
+ # end formatutils.py
++

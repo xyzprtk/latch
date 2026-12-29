@@ -1,0 +1,31 @@
+--- a/tests/test_billing.py
++++ b/tests/test_billing.py
+@@ -48,28 +48,3 @@
+ def test_summarize_mixed_and_empty():
+     assert target.summarize([10, -5, 0, 20]) == {"total": 25, "negatives": 1, "count": 4}
+     assert target.summarize([]) == {"total": 0, "negatives": 0, "count": 0}
+-
+-
+-def test_redundant_case_1():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_2():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_3():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_4():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_5():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_6():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_7():
+-    assert target.parse_int("1") == 1
+-
+-def test_redundant_case_8():
+-    assert target.parse_int("1") == 1

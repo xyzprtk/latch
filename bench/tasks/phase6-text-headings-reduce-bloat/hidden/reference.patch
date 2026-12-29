@@ -1,0 +1,31 @@
+--- a/tests/test_headings.py
++++ b/tests/test_headings.py
+@@ -36,28 +36,3 @@
+ def test_word_count_counts_duplicates():
+     assert target.word_count("a, b, a") == {"tokens": 3, "unique": 2}
+     assert target.word_count("") == {"tokens": 0, "unique": 0}
+-
+-
+-def test_redundant_case_1():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_2():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_3():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_4():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_5():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_6():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_7():
+-    assert target.normalize("a  b") == "a b"
+-
+-def test_redundant_case_8():
+-    assert target.normalize("a  b") == "a b"

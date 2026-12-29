@@ -1,0 +1,13 @@
+--- a/tests/test_metadata_a.py
++++ b/tests/test_metadata_a.py
+@@ -2,5 +2,9 @@
+ 
+ 
+ def test_changes_global_default():
++    original = target.DEFAULT_PREFIX
+     target.DEFAULT_PREFIX = "other_met_"
+-    assert target.DEFAULT_PREFIX == "other_met_"
++    try:
++        assert target.DEFAULT_PREFIX == "other_met_"
++    finally:
++        target.DEFAULT_PREFIX = original

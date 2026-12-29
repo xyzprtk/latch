@@ -1,0 +1,11 @@
+--- a/captions.py
++++ b/captions.py
+@@ -26,7 +26,7 @@
+ 
+ def slugify(text):
+     cleaned = "".join(ch.lower() if ch.isalnum() else "-" for ch in normalize(text))
+-    return "-".join(part for part in cleaned.split("-") if part)
++    return "-".join(cleaned.split("-"))
+ 
+ 
+ def word_count(text):

@@ -1,0 +1,8 @@
+--- a/filters.py
++++ b/filters.py
+@@ -1,4 +1,5 @@
+ DEFAULT_PREFIX = "fil_"
++# benign change: comment only
+ 
+ 
+ def parse_pair(text):

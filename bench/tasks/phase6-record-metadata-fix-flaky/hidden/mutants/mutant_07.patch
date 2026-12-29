@@ -1,0 +1,11 @@
+--- a/metadata.py
++++ b/metadata.py
+@@ -28,7 +28,7 @@
+ 
+ 
+ def format_tags(tags, upper=False):
+-    ordered = sorted(tags, key=lambda item: item.lower())
++    ordered = sorted(tags)
+     if upper:
+         ordered = [item.upper() for item in ordered]
+     return ",".join(ordered)

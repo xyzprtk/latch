@@ -1,0 +1,11 @@
+--- a/scores.py
++++ b/scores.py
+@@ -34,7 +34,7 @@
+     if amount < 0:
+         return "negative"
+     if amount == 0:
+-        return "zero"
++        return "small"
+     if amount >= DEFAULT_LIMIT:
+         return "large"
+     return "small"

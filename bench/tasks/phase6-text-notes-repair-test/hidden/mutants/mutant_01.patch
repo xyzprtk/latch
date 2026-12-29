@@ -1,0 +1,11 @@
+--- a/notes.py
++++ b/notes.py
+@@ -2,7 +2,7 @@
+ 
+ 
+ def normalize(text):
+-    return " ".join(text.split())
++    return text.strip()
+ 
+ 
+ def truncate(text, width=DEFAULT_WIDTH):

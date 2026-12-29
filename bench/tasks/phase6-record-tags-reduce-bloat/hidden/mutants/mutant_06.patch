@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -24,7 +24,7 @@
+ 
+ 
+ def merge_tags(base, extra):
+-    return sorted(base | extra)
++    return sorted(base - extra)
+ 
+ 
+ def format_tags(tags, upper=False):

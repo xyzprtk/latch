@@ -1,0 +1,11 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -222,7 +222,7 @@
+         while 1:
+             line = next(self._line_iter).lstrip()
+             if not line:
+-                continue
++                break
+             try:
+                 obj = json.loads(line)
+             except Exception:

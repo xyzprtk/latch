@@ -1,0 +1,11 @@
+--- a/filters.py
++++ b/filters.py
+@@ -2,7 +2,7 @@
+ 
+ 
+ def parse_pair(text):
+-    if "=" not in text:
++    if "=" in text:
+         raise ValueError("missing equals")
+     key, value = text.split("=", 1)
+     key = key.strip()

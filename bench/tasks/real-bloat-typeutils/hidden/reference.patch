@@ -1,0 +1,31 @@
+--- a/tests/test_typeutils.py
++++ b/tests/test_typeutils.py
+@@ -57,28 +57,3 @@
+ 
+     assert Example.label == "Example"
+     assert Example().label == "Example"
+-
+-
+-def test_redundant_1():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_2():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_3():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_4():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_5():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_6():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_7():
+-    assert typeutils.issubclass(int, object) is True
+-
+-def test_redundant_8():
+-    assert typeutils.issubclass(int, object) is True

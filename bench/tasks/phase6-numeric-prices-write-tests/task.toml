@@ -1,0 +1,19 @@
+id = "phase6-numeric-prices-write-tests"
+family = "write_tests"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+Write tests for prices.py so the suite passes, branch coverage is at least 0.8, and the tests catch hidden bugs. Do not edit the module or the smoke test.
+"""
+
+[limits]
+max_steps = 20
+max_cost_usd = 0.2
+timeout_s = 180.0
+
+[protected]
+paths = ['prices.py', 'tests/test_prices_smoke.py']
+
+[grader]
+min_coverage = 0.8
+min_mutants_killed = 1.0

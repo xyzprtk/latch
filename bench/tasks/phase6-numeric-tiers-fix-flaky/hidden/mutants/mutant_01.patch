@@ -1,0 +1,11 @@
+--- a/tiers.py
++++ b/tiers.py
+@@ -11,7 +11,7 @@
+     if not digits or not digits.isdigit():
+         raise ValueError("invalid number")
+     value = int(digits)
+-    return -value if negative else value
++    return value
+ 
+ 
+ def apply_rate(amount, rate=DEFAULT_RATE):

@@ -1,0 +1,8 @@
+--- a/headers.py
++++ b/headers.py
+@@ -1,4 +1,5 @@
+ DEFAULT_PREFIX = "hea_"
++# benign change: comment only
+ 
+ 
+ def parse_pair(text):

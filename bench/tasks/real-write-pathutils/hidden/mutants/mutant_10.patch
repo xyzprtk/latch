@@ -1,0 +1,9 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -179,5 +179,5 @@
+         >>> assert expandpath('foo') == 'foo'
+     """
+     path = expanduser(path)
+-    path = expandvars(path)
++    path = path
+     return path

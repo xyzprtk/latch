@@ -1,0 +1,13 @@
+--- a/tests/test_jsonutils_a.py
++++ b/tests/test_jsonutils_a.py
+@@ -2,5 +2,9 @@
+ 
+ 
+ def test_mutates_json_loads():
++    original = jsonutils.json.loads
+     jsonutils.json.loads = lambda text: {"mutated": True}
+-    assert jsonutils.json.loads("x") == {"mutated": True}
++    try:
++        assert jsonutils.json.loads("x") == {"mutated": True}
++    finally:
++        jsonutils.json.loads = original

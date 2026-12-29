@@ -1,0 +1,11 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -104,7 +104,7 @@
+     ret = []
+ 
+     for lit, fname, fspec, conv in Formatter().parse(fstr):
+-        if fname is None:
++        if fname is not None:
+             ret.append((lit, None))
+             continue
+         field_str = construct_format_field_str(fname, fspec, conv)

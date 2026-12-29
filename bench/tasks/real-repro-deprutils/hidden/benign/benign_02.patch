@@ -1,0 +1,7 @@
+--- a/deprutils.py
++++ b/deprutils.py
+@@ -61,3 +61,4 @@
+         sys.modules[mod_name] = module = DeprecatableModule(module)
+     module._deprecated_members[name] = message
+     return
++

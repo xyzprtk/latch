@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -206,7 +206,7 @@
+     for match in _PARSE_TD_RE.finditer(text):
+         value, unit = match.group('value'), match.group('unit')
+         try:
+-            unit_key = _PARSE_TD_KW_MAP[unit]
++            unit_key = _PARSE_TD_KW_MAP.get(unit, 'seconds')
+         except KeyError:
+             raise ValueError('invalid time unit %r, expected one of %r'
+                              % (unit, _PARSE_TD_KW_MAP.keys()))

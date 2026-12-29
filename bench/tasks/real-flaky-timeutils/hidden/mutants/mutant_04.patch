@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -218,7 +218,7 @@
+         td_kwargs[unit_key] = value
+     if not td_kwargs and text.strip():
+         raise ValueError('no time value and unit found in %r' % (text,))
+-    return timedelta(**td_kwargs)
++    return timedelta(**{k: -v for k, v in td_kwargs.items()})
+ 
+ 
+ parse_td = parse_timedelta  # legacy alias

@@ -1,0 +1,8 @@
+--- a/options.py
++++ b/options.py
+@@ -37,4 +37,4 @@
+ def filter_tags(tags, prefix=DEFAULT_PREFIX):
+     if not prefix:
+         return set(tags)
+-    return {tag for tag in tags if tag.startswith(prefix)}
++    return {tag for tag in tags if tag.endswith(prefix)}

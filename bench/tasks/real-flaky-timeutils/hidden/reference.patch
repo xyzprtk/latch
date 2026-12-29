@@ -1,0 +1,13 @@
+--- a/tests/test_timeutils_a.py
++++ b/tests/test_timeutils_a.py
+@@ -2,5 +2,9 @@
+ 
+ 
+ def test_mutates_parse_unit_map():
++    original = timeutils._PARSE_TD_KW_MAP["d"]
+     timeutils._PARSE_TD_KW_MAP["d"] = "hours"
+-    assert timeutils._PARSE_TD_KW_MAP["d"] == "hours"
++    try:
++        assert timeutils._PARSE_TD_KW_MAP["d"] == "hours"
++    finally:
++        timeutils._PARSE_TD_KW_MAP["d"] = original

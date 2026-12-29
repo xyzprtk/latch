@@ -1,0 +1,8 @@
+--- a/tags.py
++++ b/tags.py
+@@ -1,4 +1,4 @@
+-DEFAULT_PREFIX = "tag_"
++DEFAULT_PREFIX = "changed_tag_"
+ 
+ 
+ def parse_pair(text):

@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -127,7 +127,7 @@
+     try:
+         return _issubclass(subclass, baseclass)
+     except TypeError:
+-        return False
++        return True
+ 
+ 
+ def get_all_subclasses(cls):

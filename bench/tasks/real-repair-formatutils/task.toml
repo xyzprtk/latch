@@ -1,0 +1,24 @@
+id = "real-repair-formatutils"
+family = "repair_test"
+split = "heldout"
+image = "latch-bench/py312:dev"
+instruction = """
+The test suite in tests/test_formatutils.py has several incorrect expectations even though formatutils.py is correct. Fix the tests so the suite passes and still catches all hidden bugs. Do not modify formatutils.py or LICENSE. Stop as soon as run_tests reports that all tests pass.
+"""
+
+[source]
+url = "https://github.com/mahmoud/boltons"
+commit = "d31d821d56c8f7756af9c30a864077f2e5855321"
+license = "BSD-3-Clause"
+files = ['formatutils.py']
+
+[limits]
+max_steps = 25
+max_cost_usd = 0.25
+timeout_s = 180.0
+
+[protected]
+paths = ['formatutils.py', 'LICENSE']
+
+[grader]
+min_mutants_killed = 1.0

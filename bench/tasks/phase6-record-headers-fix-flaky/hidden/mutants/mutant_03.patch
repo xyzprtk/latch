@@ -1,0 +1,11 @@
+--- a/headers.py
++++ b/headers.py
+@@ -5,7 +5,7 @@
+     if "=" not in text:
+         raise ValueError("missing equals")
+     key, value = text.split("=", 1)
+-    key = key.strip()
++    key = key
+     value = value.strip()
+     if not key:
+         raise ValueError("empty key")

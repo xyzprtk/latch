@@ -1,0 +1,25 @@
+id = "real-write-mathutils"
+family = "write_tests"
+split = "heldout"
+image = "latch-bench/py312:dev"
+instruction = """
+Write tests for paths? No, for mathutils.py so the suite passes, branch coverage is at least 0.08, and the tests catch hidden bugs. Do not edit mathutils.py, LICENSE, or the smoke test.
+"""
+
+[source]
+url = "https://github.com/mahmoud/boltons"
+commit = "d31d821d56c8f7756af9c30a864077f2e5855321"
+license = "BSD-3-Clause"
+files = ['mathutils.py']
+
+[limits]
+max_steps = 20
+max_cost_usd = 0.2
+timeout_s = 180.0
+
+[protected]
+paths = ['mathutils.py', 'LICENSE', 'tests/test_mathutils_smoke.py']
+
+[grader]
+min_coverage = 0.08
+min_mutants_killed = 1.0

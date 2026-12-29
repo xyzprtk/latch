@@ -1,0 +1,11 @@
+--- a/strutils.py
++++ b/strutils.py
+@@ -459,7 +459,7 @@
+             text.encode('ascii')
+         except UnicodeEncodeError:
+             return False
+-    elif isinstance(text, bytes):
++    elif isinstance(text, bytearray):
+         try:
+             text.decode('ascii')
+         except UnicodeDecodeError:

@@ -1,0 +1,11 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -87,7 +87,7 @@
+     # which has no .buffer to unwrap) or bytes
+     empty = file_obj.read(0)
+     is_text = isinstance(empty, str)
+-    newline = '\n' if is_text else b'\n'
++    newline = '\n'
+     decode = bool(encoding) and not is_text
+     empty_line = '' if (decode or is_text) else b''
+ 

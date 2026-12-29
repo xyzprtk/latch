@@ -1,0 +1,7 @@
+--- a/credits.py
++++ b/credits.py
+@@ -48,3 +48,4 @@
+         if item < 0:
+             negatives += 1
+     return {"total": total, "negatives": negatives, "count": len(values)}
++

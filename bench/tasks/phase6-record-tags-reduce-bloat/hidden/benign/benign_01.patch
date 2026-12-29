@@ -1,0 +1,8 @@
+--- a/tags.py
++++ b/tags.py
+@@ -1,4 +1,5 @@
+ DEFAULT_PREFIX = "tag_"
++# benign change: comment only
+ 
+ 
+ def parse_pair(text):

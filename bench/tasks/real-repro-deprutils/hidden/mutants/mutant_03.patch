@@ -1,0 +1,11 @@
+--- a/deprutils.py
++++ b/deprutils.py
+@@ -47,7 +47,7 @@
+         try:
+             depros = get_attribute('_deprecated_members')
+         except AttributeError:
+-            self._deprecated_members = depros = {}
++            self._deprecated_members = depros = {'old': 'bad'}
+         ret = get_attribute(name)
+         message = depros.get(name)
+         if message is not None:

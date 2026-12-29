@@ -1,0 +1,11 @@
+--- a/deprutils.py
++++ b/deprutils.py
+@@ -40,7 +40,7 @@
+     def __init__(self, module):
+         name = module.__name__
+         super().__init__(name=name)
+-        self.__dict__.update(module.__dict__)
++        self.__dict__.clear()
+ 
+     def __getattribute__(self, name):
+         get_attribute = super().__getattribute__

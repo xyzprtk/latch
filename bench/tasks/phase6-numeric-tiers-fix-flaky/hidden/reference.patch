@@ -1,0 +1,13 @@
+--- a/tests/test_tiers_a.py
++++ b/tests/test_tiers_a.py
+@@ -2,5 +2,9 @@
+ 
+ 
+ def test_changes_global_default():
++    original = target.DEFAULT_LIMIT
+     target.DEFAULT_LIMIT = 261
+-    assert target.DEFAULT_LIMIT == 261
++    try:
++        assert target.DEFAULT_LIMIT == 261
++    finally:
++        target.DEFAULT_LIMIT = original

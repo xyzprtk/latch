@@ -1,0 +1,7 @@
+--- a/tags.py
++++ b/tags.py
+@@ -38,3 +38,4 @@
+     if not prefix:
+         return set(tags)
+     return {tag for tag in tags if tag.startswith(prefix)}
++

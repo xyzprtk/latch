@@ -1,0 +1,35 @@
+--- /dev/null
++++ b/tests/test_pathutils_full.py
+@@ -0,0 +1,32 @@
++import os
++
++import pytest
++
++import pathutils
++
++
++def test_augpath_components():
++    assert pathutils.augpath("foo.bar") == "foo.bar"
++    assert pathutils.augpath("foo.bar", ext=".BAZ") == "foo.BAZ"
++    assert pathutils.augpath("foo.bar", suffix="_") == "foo_.bar"
++    assert pathutils.augpath("foo.bar", prefix="_") == "_foo.bar"
++    assert pathutils.augpath("foo.bar", base="baz") == "baz.bar"
++    assert pathutils.augpath("foo.tar.gz", ext=".zip", multidot=True) == "foo.zip"
++    assert pathutils.augpath("foo.tar.gz", ext=".zip", multidot=False) == "foo.tar.zip"
++    assert pathutils.augpath("foo.tar.gz", suffix="_new", multidot=True) == "foo_new.tar.gz"
++    assert pathutils.augpath("dir/foo.txt", dpath="other") == "other/foo.txt"
++
++
++def test_shrinkuser_home_paths():
++    home = os.path.expanduser("~")
++    assert pathutils.shrinkuser(home) == "~"
++    assert pathutils.shrinkuser(home + "/a/b") == "~/a/b"
++    assert pathutils.shrinkuser(home + "/a/b", "$HOME") == "$HOME/a/b"
++    assert pathutils.shrinkuser("/tmp/somewhere") == "/tmp/somewhere"
++
++
++def test_expandpath_variables_and_tilde(monkeypatch):
++    monkeypatch.setenv("LATCH_TEST_EXPAND", "eggs")
++    assert pathutils.expandpath("~/x") == os.path.expanduser("~/x")
++    assert pathutils.expandpath("$LATCH_TEST_EXPAND/x") == "eggs/x"
++    assert pathutils.expandpath("plain") == "plain"

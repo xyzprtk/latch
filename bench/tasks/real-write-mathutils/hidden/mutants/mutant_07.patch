@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -115,7 +115,7 @@
+         return _floor(x)
+     options = sorted(options)
+ 
+-    i = bisect.bisect_right(options, x)
++    i = bisect.bisect_left(options, x)
+     if not i:
+         raise ValueError("no floor options less than or equal to: %r" % x)
+     return options[i - 1]

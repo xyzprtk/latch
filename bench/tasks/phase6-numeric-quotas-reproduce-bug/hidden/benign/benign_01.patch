@@ -1,0 +1,8 @@
+--- a/quotas.py
++++ b/quotas.py
+@@ -1,4 +1,5 @@
+ DEFAULT_LIMIT = 300
++# benign change: comment only
+ DEFAULT_RATE = 5
+ 
+ 

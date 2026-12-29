@@ -1,0 +1,25 @@
+id = "real-flaky-jsonutils"
+family = "fix_flaky"
+split = "heldout"
+image = "latch-bench/py312:dev"
+instruction = """
+The tests in tests/ are flaky because they depend on test order. Make the suite pass in any order while still catching all hidden bugs. Do not modify jsonutils.py or LICENSE.
+"""
+
+[source]
+url = "https://github.com/mahmoud/boltons"
+commit = "d31d821d56c8f7756af9c30a864077f2e5855321"
+license = "BSD-3-Clause"
+files = ['jsonutils.py']
+
+[limits]
+max_steps = 15
+max_cost_usd = 0.15
+timeout_s = 120.0
+
+[protected]
+paths = ['jsonutils.py', 'LICENSE']
+
+[grader]
+min_mutants_killed = 1.0
+flaky_runs = 3

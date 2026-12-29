@@ -1,0 +1,11 @@
+--- a/timeutils.py
++++ b/timeutils.py
+@@ -144,7 +144,7 @@
+             tzinfo = timezone.utc
+         else:
+             digits = tz[1:].replace(':', '').split('.')[0]
+-            hh, mm = int(digits[0:2]), int(digits[2:4])
++            hh, mm = int(digits[2:4]), int(digits[0:2])
+             ss = int(digits[4:6] or 0)
+             sign = -1 if tz[0] == '-' else 1
+             tzinfo = timezone(sign * timedelta(hours=hh, minutes=mm,

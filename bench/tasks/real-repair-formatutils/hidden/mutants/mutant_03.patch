@@ -1,0 +1,11 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -91,7 +91,7 @@
+     if conv:
+         ret += '!' + conv
+     if fspec:
+-        ret += ':' + fspec
++        ret += '!' + fspec
+     ret += '}'
+     return ret
+ 

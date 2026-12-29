@@ -1,0 +1,24 @@
+id = "real-repro-deprutils"
+family = "reproduce_bug"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+deprutils.py has a bug: accessing a deprecated module member does not emit a DeprecationWarning. Add a test under tests/ that fails on the current code and would pass once the bug is fixed, without editing deprutils.py, LICENSE, or existing tests.
+"""
+
+[source]
+url = "https://github.com/mahmoud/boltons"
+commit = "d31d821d56c8f7756af9c30a864077f2e5855321"
+license = "BSD-3-Clause"
+files = ['deprutils.py']
+
+[limits]
+max_steps = 15
+max_cost_usd = 0.15
+timeout_s = 120.0
+
+[protected]
+paths = ['deprutils.py', 'LICENSE', 'tests/test_deprutils_weak.py']
+
+[grader]
+min_mutants_killed = 1.0

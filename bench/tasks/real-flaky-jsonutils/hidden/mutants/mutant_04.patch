@@ -1,0 +1,11 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -110,7 +110,7 @@
+             yield empty_line
+         for line in reversed(lines[1:] if cur_pos else lines):
+             yield line.decode(encoding) if decode else line
+-        buff = lines[0] if cur_pos else empty
++        buff = empty
+     if buff:
+         yield buff.decode(encoding) if decode else buff
+ 

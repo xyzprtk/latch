@@ -1,0 +1,11 @@
+--- a/jsonutils.py
++++ b/jsonutils.py
+@@ -148,7 +148,7 @@
+     """
+     def __init__(self, file_obj,
+                  ignore_errors=False, reverse=False, rel_seek=None):
+-        self._reverse = bool(reverse)
++        self._reverse = not bool(reverse)
+         self._file_obj = file_obj
+         self.ignore_errors = ignore_errors
+ 

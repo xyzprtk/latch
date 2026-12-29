@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -162,7 +162,7 @@
+         if cur in seen:
+             continue
+         ret.append(cur)
+-        seen.add(cur)
++        pass
+         to_check.extend(type.__subclasses__(cur))
+     return ret
+ 

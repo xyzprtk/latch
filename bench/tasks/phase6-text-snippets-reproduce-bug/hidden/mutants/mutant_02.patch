@@ -1,0 +1,11 @@
+--- a/snippets.py
++++ b/snippets.py
+@@ -6,7 +6,7 @@
+ 
+ 
+ def truncate(text, width=DEFAULT_WIDTH):
+-    if width < 1:
++    if width < 0:
+         raise ValueError("width must be positive")
+     text = normalize(text)
+     if len(text) <= width:

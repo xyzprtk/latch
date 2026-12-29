@@ -1,0 +1,7 @@
+--- a/strutils.py
++++ b/strutils.py
+@@ -1404,3 +1404,4 @@
+     if not end:
+         return text[:limit] + ellipsis
+     return text[:end] + ellipsis
++

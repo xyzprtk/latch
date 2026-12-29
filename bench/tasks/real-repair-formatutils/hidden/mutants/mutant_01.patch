@@ -1,0 +1,11 @@
+--- a/formatutils.py
++++ b/formatutils.py
+@@ -86,7 +86,7 @@
+     String Formatting for more info.
+     """
+     if fname is None:
+-        return ''
++        return '{}'
+     ret = '{' + fname
+     if conv:
+         ret += '!' + conv
