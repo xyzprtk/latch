@@ -45,6 +45,19 @@ class ConfigSummary:
 
 
 @dataclass(frozen=True)
+class SliceSummary:
+    dimension: str
+    value: str
+    task_count: int
+    trial_count: int
+    pass_rate: float
+    ci_low: float
+    ci_high: float
+    cost_per_trial: float
+    cost_per_solved_task: float | None
+
+
+@dataclass(frozen=True)
 class PairedComparison:
     tasks: int
     mean_difference: float
@@ -180,6 +193,68 @@ def filter_clean(
         and record.status == "complete"
         and not record.uncommitted
     ]
+
+
+def _slice_value(record: TrialRecord, dimension: str) -> str:
+    if dimension == "split":
+        return record.split
+    if dimension == "family":
+        return record.family
+    return record.task_source
+
+
+def slice_summaries(
+    records: Sequence[TrialRecord],
+    *,
+    configuration: str,
+    confidence: float = 0.95,
+    resamples: int = 2000,
+    seed: int = 0,
+) -> tuple[SliceSummary, ...]:
+    clean = filter_clean(records, configuration)
+    if not clean:
+        return ()
+    dimensions = ("split", "family", "source")
+    result: list[SliceSummary] = []
+    for dimension in dimensions:
+        values = sorted({_slice_value(record, dimension) for record in clean})
+        for value in values:
+            group = [
+                record
+                for record in clean
+                if _slice_value(record, dimension) == value
+            ]
+            by_task: dict[str, list[TrialRecord]] = defaultdict(list)
+            for record in group:
+                by_task[record.task_id].append(record)
+            rates = [
+                sum(1 for record in task_records if record.passed) / len(task_records)
+                for task_records in by_task.values()
+            ]
+            ci_low, ci_high = bootstrap_task_interval(
+                rates,
+                confidence=confidence,
+                resamples=resamples,
+                seed=seed,
+            )
+            total_cost = sum(record.cost_usd for record in group)
+            passed_trials = sum(1 for record in group if record.passed)
+            result.append(
+                SliceSummary(
+                    dimension=dimension,
+                    value=value,
+                    task_count=len(by_task),
+                    trial_count=len(group),
+                    pass_rate=sum(rates) / len(rates),
+                    ci_low=ci_low,
+                    ci_high=ci_high,
+                    cost_per_trial=total_cost / len(group),
+                    cost_per_solved_task=(
+                        total_cost / passed_trials if passed_trials else None
+                    ),
+                )
+            )
+    return tuple(result)
 
 
 def summarize(

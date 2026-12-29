@@ -108,6 +108,7 @@ class TrialRecord(BaseModel):
     harness: str = "latch"
     model: str = ""
     reasoning_effort: str | None = None
+    task_source: str = "project"
     fingerprint: str
     uncommitted: bool
     status: Literal["complete", "infra_error"]
@@ -364,6 +365,7 @@ class EvalRunner:
             harness=self.config.harness,
             model=self.config.model,
             reasoning_effort=self.config.reasoning_effort,
+            task_source="real" if plan.task.source_url else "project",
             fingerprint=plan.fingerprint.value,
             uncommitted=plan.fingerprint.dirty,
             status=status,
