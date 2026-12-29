@@ -269,7 +269,7 @@ class EvalRunner:
         completed = {
             (record.fingerprint, record.task_id, record.trial)
             for record in existing
-            if record.status == "complete"
+            if record.status == "complete" and record.stop_reason != "cancelled"
         }
         plans: list[TrialPlan] = []
         for task in self.tasks:
@@ -302,7 +302,7 @@ class EvalRunner:
         if not finished:
             return None
         last = finished[-1]
-        if last.stop_reason == "infra_error":
+        if last.stop_reason in ("infra_error", "cancelled"):
             return None
         return last
 
@@ -538,6 +538,8 @@ class EvalRunner:
                 await client.aclose()
             await sandbox.close()
         assert result is not None
+        if result.stop_reason == "cancelled":
+            raise asyncio.CancelledError
         events = store.events()
         tool_errors = sum(
             1

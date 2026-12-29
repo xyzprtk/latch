@@ -84,8 +84,10 @@ async def _run_command(
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout_s)
     except TimeoutError:
-        process.kill()
-        await process.wait()
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        with contextlib.suppress(ProcessLookupError):
+            await process.wait()
         raise SandboxInfraError(f"Command timed out: {args[0]}") from None
     return (
         process.returncode if process.returncode is not None else 1,
@@ -163,7 +165,7 @@ class ContainerSandbox:
             raise SandboxInfraError("Sandbox is not running")
         code, stdout, stderr = await _run_command(
             [self.runtime, "inspect", "-f", "{{.State.Running}}", self.name],
-            timeout_s=10.0,
+            timeout_s=20.0,
         )
         if code != 0 or stdout.strip().lower() != "true":
             self._started = False
@@ -253,8 +255,10 @@ class ContainerSandbox:
                 process.communicate(), timeout=timeout + 5.0
             )
         except TimeoutError:
-            process.kill()
-            await process.wait()
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            with contextlib.suppress(ProcessLookupError):
+                await process.wait()
             raise SandboxInfraError("Docker exec did not return in time") from None
         except asyncio.CancelledError:
             with contextlib.suppress(ProcessLookupError):
@@ -312,7 +316,7 @@ class ContainerSandbox:
         if not self._started:
             return
         self._started = False
-        with contextlib.suppress(SandboxInfraError):
+        with contextlib.suppress(SandboxInfraError, ProcessLookupError):
             await _run_command(
-                [self.runtime, "rm", "-f", self.name], timeout_s=10.0
+                [self.runtime, "rm", "-f", self.name], timeout_s=30.0
             )
