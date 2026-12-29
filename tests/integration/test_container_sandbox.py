@@ -135,3 +135,44 @@ async def test_container_death_is_detected(tmp_path: Path) -> None:
             await sandbox.read_file("anything")
     finally:
         await sandbox.close()
+
+
+async def test_container_exec_cancellation_kills_command_and_keeps_container(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    _require_container_image()
+    workspace = tmp_path / "workspace"
+    artifacts = tmp_path / "artifacts"
+    workspace.mkdir()
+    artifacts.mkdir()
+    sandbox = ContainerSandbox(
+        workspace=workspace,
+        artifacts_dir=artifacts,
+        image=IMAGE,
+        name=f"latch-cancel-{os.getpid()}",
+    )
+    await sandbox.start()
+    try:
+        task = asyncio.create_task(
+            sandbox.exec(
+                "touch /workspace/started-marker; sleep 1; touch /workspace/cancelled-marker",
+                10,
+            )
+        )
+        for _ in range(40):
+            if (workspace / "started-marker").exists():
+                break
+            await asyncio.sleep(0.05)
+        assert (workspace / "started-marker").exists()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(1.1)
+        assert not (workspace / "cancelled-marker").exists()
+        alive = await sandbox.exec("echo alive", 5)
+        assert alive.exit_code == 0
+        assert alive.stdout == "alive\n"
+    finally:
+        await sandbox.close()

@@ -78,3 +78,17 @@ def test_apply_refuses_new_conflicting_original_file(tmp_path: Path) -> None:
     (source / "new.py").write_text("user\n", encoding="utf-8")
     with pytest.raises(WorkspaceError, match="conflicting file"):
         apply_workspace(paths, source)
+
+
+def test_apply_can_be_repeated_after_source_is_synced(tmp_path: Path) -> None:
+    source = _source(tmp_path)
+    paths = create_session_workspace(source, tmp_path / "state", "s1")
+    (paths.workspace / "app.py").write_text("value = 2\n", encoding="utf-8")
+    assert apply_workspace(paths, source) == ["app.py"]
+    (paths.workspace / "app.py").write_text("value = 3\n", encoding="utf-8")
+    assert apply_workspace(paths, source) == ["app.py"]
+    assert (source / "app.py").read_text(encoding="utf-8") == "value = 3\n"
+    (source / "app.py").write_text("user edited\n", encoding="utf-8")
+    (paths.workspace / "app.py").write_text("value = 4\n", encoding="utf-8")
+    with pytest.raises(WorkspaceError, match="changed since session start"):
+        apply_workspace(paths, source)

@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import os
+import shlex
 import shutil
 import time
 import uuid
@@ -170,21 +171,76 @@ class ContainerSandbox:
                 f"Sandbox container is not running: {stderr[:300]}"
             )
 
+    async def _kill_exec_group(self, pid_file: str) -> None:
+        if not self._started:
+            return
+        helper = (
+            "import os, signal, sys, time\n"
+            "path = sys.argv[1]\n"
+            "try:\n"
+            "    session = int(open(path).read().strip())\n"
+            "except Exception:\n"
+            "    sys.exit(0)\n"
+            "def victims():\n"
+            "    found = []\n"
+            "    for name in os.listdir('/proc'):\n"
+            "        if not name.isdigit(): continue\n"
+            "        try:\n"
+            "            text = open('/proc/' + name + '/stat').read()\n"
+            "            rest = text[text.rfind(')') + 2:].split()\n"
+            "            if int(rest[3]) == session:\n"
+            "                found.append(int(name))\n"
+            "        except Exception:\n"
+            "            pass\n"
+            "    return found\n"
+            "for target in victims():\n"
+            "    try: os.kill(target, signal.SIGTERM)\n"
+            "    except Exception: pass\n"
+            "time.sleep(0.1)\n"
+            "for target in victims():\n"
+            "    try: os.kill(target, signal.SIGKILL)\n"
+            "    except Exception: pass\n"
+            "try: os.unlink(path)\n"
+            "except OSError: pass\n"
+        )
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(
+                _run_command(
+                    [
+                        self.runtime,
+                        "exec",
+                        self.name,
+                        "python3",
+                        "-c",
+                        helper,
+                        pid_file,
+                    ],
+                    timeout_s=2.0,
+                ),
+                timeout=3.0,
+            )
+
     async def exec(self, command: str, timeout_s: float) -> ExecResult:
         if not self._started:
             raise SandboxInfraError("Sandbox is not running")
         started = time.perf_counter()
         timeout = max(timeout_s, 0.001)
+        token = uuid.uuid4().hex
+        pid_file = f"/tmp/latch-exec-{token}.pid"
+        inner = f"timeout --kill-after=1s {timeout:.3f}s /bin/sh -c {shlex.quote(command)}"
+        wrapper = (
+            f"echo $$ > {shlex.quote(pid_file)}; "
+            f"{inner}; rc=$?; rm -f {shlex.quote(pid_file)}; exit $rc"
+        )
         args = [
             self.runtime,
             "exec",
             self.name,
-            "timeout",
-            "--kill-after=1s",
-            f"{timeout:.3f}s",
+            "setsid",
+            "--wait",
             "/bin/sh",
             "-c",
-            command,
+            wrapper,
         ]
         process = await asyncio.create_subprocess_exec(
             *args,
@@ -200,6 +256,13 @@ class ContainerSandbox:
             process.kill()
             await process.wait()
             raise SandboxInfraError("Docker exec did not return in time") from None
+        except asyncio.CancelledError:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(process.wait(), timeout=1.0)
+            await asyncio.shield(self._kill_exec_group(pid_file))
+            raise
         duration_ms = int((time.perf_counter() - started) * 1000)
         stderr_text = stderr.decode("utf-8", errors="replace")
         code = process.returncode if process.returncode is not None else 1

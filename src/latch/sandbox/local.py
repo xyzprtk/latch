@@ -55,6 +55,16 @@ class LocalSandbox:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
+        except asyncio.CancelledError:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                await process.wait()
+            if stdout_task is not None:
+                stdout_task.cancel()
+            if stderr_task is not None:
+                stderr_task.cancel()
+            raise
         stdout = b""
         stderr = b""
         if stdout_task is not None and stderr_task is not None:
