@@ -1,0 +1,11 @@
+--- a/settings.py
++++ b/settings.py
+@@ -5,7 +5,7 @@
+     if override is None:
+         return DEFAULT_RETRIES
+     if override < 0:
+-        raise ValueError("retries cannot be negative")
++        return 0
+     return override
+ 
+ 

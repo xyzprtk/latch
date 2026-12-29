@@ -1,0 +1,9 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -22,5 +22,5 @@
+     if percent < 0:
+         return 0
+     if percent > 50:
+-        return 50
++        return 40
+     return percent

@@ -1,0 +1,25 @@
+--- /dev/null
++++ b/tests/test_parser_full.py
+@@ -0,0 +1,22 @@
++import pytest
++
++from parser import join_flags, parse_flags, parse_pair
++
++
++def test_parse_pair():
++    assert parse_pair("a=b") == ("a", "b")
++    assert parse_pair(" a = b ") == ("a", "b")
++    assert parse_pair("k=v=w") == ("k", "v=w")
++    with pytest.raises(ValueError):
++        parse_pair("noequals")
++    with pytest.raises(ValueError):
++        parse_pair(" =x")
++
++
++def test_parse_flags():
++    assert parse_flags("a, b, ,c") == {"a", "b", "c"}
++    assert parse_flags("") == set()
++
++
++def test_join_flags():
++    assert join_flags({"b", "a"}) == "A,B"

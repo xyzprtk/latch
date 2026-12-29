@@ -1,0 +1,10 @@
+--- a/settings.py
++++ b/settings.py
+@@ -18,6 +18,6 @@
+ def merge_config(base, override=None):
+     if not override:
+         return dict(base)
+-    merged = dict(base)
++    merged = base
+     merged.update(override)
+     return merged

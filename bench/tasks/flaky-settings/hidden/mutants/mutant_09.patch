@@ -1,0 +1,9 @@
+--- a/settings.py
++++ b/settings.py
+@@ -19,5 +19,5 @@
+     if not override:
+         return dict(base)
+     merged = dict(base)
+-    merged.update(override)
++    merged.update(base)
+     return merged

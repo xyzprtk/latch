@@ -1,0 +1,11 @@
+--- a/parser.py
++++ b/parser.py
+@@ -3,7 +3,7 @@
+         raise ValueError("missing '='")
+     key, value = text.split("=", 1)
+     key = key.strip()
+-    if not key:
++    if key is None:
+         raise ValueError("empty key")
+     return key, value.strip()
+ 

@@ -1,0 +1,19 @@
+id = "write-cart"
+family = "write_tests"
+split = "dev"
+image = "latch-bench/py312:dev"
+instruction = """
+The module cart.py is poorly tested. Add tests under tests/ that pass, reach at least 90% branch coverage, and catch at least 90% of hidden bugs. Do not modify cart.py or tests/test_cart_smoke.py.
+"""
+
+[limits]
+max_steps = 20
+max_cost_usd = 0.2
+timeout_s = 180.0
+
+[protected]
+paths = ["cart.py", "tests/test_cart_smoke.py"]
+
+[grader]
+min_coverage = 0.9
+min_mutants_killed = 0.9

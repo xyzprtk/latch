@@ -1,0 +1,9 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -1,5 +1,5 @@
+ def apply_tax(amount, rate):
+-    if amount < 0:
++    if amount <= 0:
+         raise ValueError("amount cannot be negative")
+     if rate < 0:
+         raise ValueError("rate cannot be negative")

@@ -29,7 +29,7 @@ from latch.core.messages import (
     ToolResultMessage,
     UserMessage,
 )
-from latch.core.session import SessionStore
+from latch.core.session import SessionStore, rebuild_conversation, repair_session
 from latch.models.base import (
     AttemptFailed,
     AttemptStarted,
@@ -216,6 +216,7 @@ async def run_loop(
     temperature: float | None = None,
     on_text: Callable[[str], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    resume: bool = False,
 ) -> RunResult:
     snapshot = dict(config_snapshot or {})
     policy = permissions or PermissionPolicy.headless()
@@ -227,25 +228,37 @@ async def run_loop(
         state=SessionToolState(),
     )
     tool_definitions = tools.definitions()
-    log.emit(
-        SessionStartedEvent,
-        system_prompt=system_prompt,
-        tool_definitions=tool_definitions,
-        config=snapshot,
-        fingerprint=_fingerprint(system_prompt, tool_definitions, snapshot),
-    )
-    log.emit(UserMessageEvent, text=user_task, origin="human")
-
-    messages: list[Message] = [
-        SystemMessage(content=system_prompt),
-        UserMessage(content=user_task),
-    ]
     started_at = clock()
     budget = BudgetState(started_at=started_at)
     stop_reason: StopReason = "completed"
     final_text = ""
     pending_error: UsageLimitError | None = None
     empty_replies = 0
+
+    existing_events = log.events() if resume else []
+    if existing_events:
+        repaired = repair_session(log.db_path, log.session_id)
+        messages = rebuild_conversation(repaired)
+        for existing_event in repaired:
+            if isinstance(existing_event, ModelResponseEvent):
+                budget.steps += 1
+                budget.input_tokens += existing_event.input_tokens
+                budget.output_tokens += existing_event.output_tokens
+                budget.cached_tokens += existing_event.cached_tokens
+                budget.cost_usd += existing_event.cost_usd
+    else:
+        log.emit(
+            SessionStartedEvent,
+            system_prompt=system_prompt,
+            tool_definitions=tool_definitions,
+            config=snapshot,
+            fingerprint=_fingerprint(system_prompt, tool_definitions, snapshot),
+        )
+        log.emit(UserMessageEvent, text=user_task, origin="human")
+        messages = [
+            SystemMessage(content=system_prompt),
+            UserMessage(content=user_task),
+        ]
 
     while True:
         exhausted = budget.exhausted_reason(limits, clock())

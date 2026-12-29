@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 from rich.console import Console
@@ -43,13 +43,29 @@ from latch.tools.registry import ToolRegistry
 from latch.tools.search import GrepTool, ListFilesTool
 from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
+from latch_bench.fingerprint import FingerprintError
+from latch_bench.report import render_markdown
+from latch_bench.runner import (
+    Configuration,
+    EvalPaused,
+    EvalRunner,
+    RunnerConfig,
+    TrialRecord,
+    load_records,
+)
+from latch_bench.task import TaskError, load_tasks
+from latch_bench.validate import validate_tasks
 
 app = typer.Typer(add_completion=False, no_args_is_help=True)
+eval_app = typer.Typer(add_completion=False, no_args_is_help=True)
 
 
 @app.callback()
 def _main() -> None:
     """Latch command line."""
+
+
+app.add_typer(eval_app, name="eval")
 
 
 @dataclass(frozen=True)
@@ -250,6 +266,191 @@ def run(
         console.print(f"Applied {len(applied)} changed paths to {source}")
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
+        raise typer.Exit(code=1)
+
+
+def _print_record(record: TrialRecord) -> None:
+    if record.status == "infra_error":
+        outcome = "INFRA_ERROR"
+    elif record.passed:
+        outcome = "PASS"
+    else:
+        outcome = f"FAIL ({record.failure_category})"
+    typer.echo(
+        f"[{record.configuration}] {record.task_id} trial {record.trial}: {outcome} "
+        f"stop={record.stop_reason} cost=${record.cost_usd:.6f}"
+    )
+
+
+@eval_app.command("run")
+def eval_run(
+    tasks_filter: Annotated[
+        str | None,
+        typer.Option("--tasks", help="Comma separated task ids to run."),
+    ] = None,
+    split: Annotated[
+        str,
+        typer.Option("--split", help="dev, heldout, or all."),
+    ] = "dev",
+    trials: Annotated[int, typer.Option("--trials", min=1)] = 5,
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 2,
+    configuration: Annotated[
+        str,
+        typer.Option("--config", help="full, minimal, or noop."),
+    ] = "full",
+    model: Annotated[str, typer.Option("--model", "-m")] = DEFAULT_MODEL,
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    state_dir: Annotated[
+        Path | None,
+        typer.Option("--state-dir", help="Where local databases and sessions live."),
+    ] = None,
+    runtime: Annotated[str, typer.Option("--runtime")] = DEFAULT_SANDBOX_RUNTIME,
+    max_output_tokens: Annotated[
+        int, typer.Option("--max-output-tokens", min=1)
+    ] = DEFAULT_MAX_OUTPUT_TOKENS,
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+) -> None:
+    if configuration not in ("full", "minimal", "noop"):
+        typer.echo("--config must be full, minimal, or noop", err=True)
+        raise typer.Exit(code=2)
+    if split not in ("dev", "heldout", "all"):
+        typer.echo("--split must be dev, heldout, or all", err=True)
+        raise typer.Exit(code=2)
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if tasks_filter:
+        wanted = {item.strip() for item in tasks_filter.split(",") if item.strip()}
+        tasks = [task for task in tasks if task.id in wanted]
+        if not tasks:
+            typer.echo("No matching tasks.", err=True)
+            raise typer.Exit(code=1)
+    if split != "all":
+        tasks = [task for task in tasks if task.split == split]
+    if not tasks:
+        typer.echo("No tasks selected for this split.", err=True)
+        raise typer.Exit(code=1)
+    api_key: str | None = None
+    if configuration != "noop":
+        try:
+            api_key = read_api_key()
+        except ConfigError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+    runner = EvalRunner(
+        tasks,
+        RunnerConfig(
+            configuration=cast(Configuration, configuration),
+            model=model,
+            trials=trials,
+            concurrency=concurrency,
+            runtime=runtime,
+            max_output_tokens=max_output_tokens,
+        ),
+        results_path=results,
+        state_dir=state_dir or default_state_dir(),
+        api_key=api_key,
+        on_record=_print_record,
+    )
+    try:
+        written = asyncio.run(runner.run())
+    except EvalPaused as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(code=0) from exc
+    except (FingerprintError, WorkspaceError, SandboxError, ModelError) as exc:
+        typer.echo(f"Eval error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Wrote {len(written)} new trial record(s) to {results}")
+    if not written:
+        typer.echo("No new trials: all matching trials already have a complete record.")
+
+
+@eval_app.command("report")
+def eval_report(
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    configuration: Annotated[
+        str | None,
+        typer.Option("--config", help="Limit the report to one configuration."),
+    ] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write markdown to this path.")
+    ] = None,
+) -> None:
+    try:
+        records = load_records(results)
+    except RuntimeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    if not records:
+        typer.echo(f"No trial records found in {results}", err=True)
+        raise typer.Exit(code=1)
+    markdown = render_markdown(
+        records,
+        configurations=[configuration] if configuration else None,
+    )
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(markdown, encoding="utf-8")
+        typer.echo(f"Report written to {output}")
+    typer.echo(markdown)
+
+
+@eval_app.command("validate")
+def eval_validate(
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    tasks_filter: Annotated[
+        str | None,
+        typer.Option("--tasks", help="Comma separated task ids to validate."),
+    ] = None,
+    runtime: Annotated[str, typer.Option("--runtime")] = DEFAULT_SANDBOX_RUNTIME,
+    reference_runs: Annotated[int, typer.Option("--reference-runs", min=1)] = 2,
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 2,
+) -> None:
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if tasks_filter:
+        wanted = {item.strip() for item in tasks_filter.split(",") if item.strip()}
+        tasks = [task for task in tasks if task.id in wanted]
+    if not tasks:
+        typer.echo("No tasks to validate.", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"Validating {len(tasks)} task(s)...")
+    try:
+        results = asyncio.run(
+            validate_tasks(
+                tasks,
+                runtime=runtime,
+                reference_runs=reference_runs,
+                concurrency=concurrency,
+            )
+        )
+    except (FingerprintError, WorkspaceError, SandboxError) as exc:
+        typer.echo(f"Validation error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    failed = 0
+    for result in results:
+        status = "PASS" if result.passed else "FAIL"
+        typer.echo(f"{status} {result.task_id}")
+        if not result.passed:
+            failed += 1
+            for check in result.checks:
+                if not check.passed:
+                    typer.echo(f"  {check.name}: {check.detail}")
+    typer.echo(f"Validated {len(results)} task(s): {len(results) - failed} passed, {failed} failed")
+    if failed:
         raise typer.Exit(code=1)
 
 

@@ -1,0 +1,7 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -22,3 +22,4 @@
+     if balance >= 1000:
+         return round(balance * (1 + rate + 0.01), 2)
+     return round(balance * (1 + rate), 2)
++

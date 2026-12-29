@@ -1,0 +1,21 @@
+id = "bloat-text"
+family = "reduce_bloat"
+split = "heldout"
+image = "latch-bench/py312:dev"
+instruction = """
+The test suite in tests/test_textutil.py has redundant tests. Reduce the number of collected tests by at least 25% while keeping tests passing, keeping branch coverage at least as high, and catching all hidden bugs. Do not modify textutil.py.
+"""
+
+[limits]
+max_steps = 20
+max_cost_usd = 0.2
+timeout_s = 180.0
+
+[protected]
+paths = ["textutil.py"]
+
+[grader]
+min_test_reduction = 0.25
+max_coverage_drop = 0.0
+max_mutant_kill_drop = 0.0
+min_mutants_killed = 1.0

@@ -1,0 +1,7 @@
+--- a/cache.py
++++ b/cache.py
+@@ -29,3 +29,4 @@
+             del cache[key]
+             removed += 1
+     return removed
++

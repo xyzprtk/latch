@@ -1,0 +1,11 @@
+--- a/dates.py
++++ b/dates.py
+@@ -10,7 +10,7 @@
+     if month < 1 or month > 12:
+         raise ValueError("month must be between 1 and 12")
+     if month == 2:
+-        return 29 if is_leap_year(year) else 28
++        return 28 if is_leap_year(year) else 28
+     if month in (4, 6, 9, 11):
+         return 30
+     return 31

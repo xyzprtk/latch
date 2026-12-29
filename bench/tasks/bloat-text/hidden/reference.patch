@@ -1,0 +1,37 @@
+--- a/tests/test_textutil.py
++++ b/tests/test_textutil.py
+@@ -22,34 +22,3 @@
+     assert count_words("a b c") == 3
+     assert count_words("a,b c") == 2
+     assert count_words("") == 0
+-
+-def test_redundant_space_one():
+-    assert normalize_space("a b") == "a b"
+-
+-
+-def test_redundant_space_two():
+-    assert normalize_space(" a ") == "a"
+-
+-
+-def test_redundant_truncate_one():
+-    assert truncate("hello", 5) == "hello"
+-
+-
+-def test_redundant_truncate_two():
+-    assert truncate("hello world", 8) == "hello..."
+-
+-
+-def test_redundant_truncate_three():
+-    assert truncate("hello", 2) == "he"
+-
+-
+-def test_redundant_count_one():
+-    assert count_words("one two") == 2
+-
+-
+-def test_redundant_count_two():
+-    assert count_words("one two three") == 3
+-
+-
+-def test_redundant_count_three():
+-    assert count_words("   ") == 0

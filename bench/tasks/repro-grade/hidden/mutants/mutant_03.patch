@@ -1,0 +1,11 @@
+--- a/grade.py
++++ b/grade.py
+@@ -3,7 +3,7 @@
+         raise ValueError("score must be between 0 and 100")
+     if score >= 90:
+         return "A"
+-    if score >= 80:
++    if score > 80:
+         return "B"
+     if score >= 70:
+         return "C"

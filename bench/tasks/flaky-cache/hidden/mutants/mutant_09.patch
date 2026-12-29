@@ -1,0 +1,11 @@
+--- a/cache.py
++++ b/cache.py
+@@ -25,7 +25,7 @@
+ def clear_prefix(cache, prefix):
+     removed = 0
+     for key in list(cache):
+-        if key.startswith(prefix):
++        if key == prefix:
+             del cache[key]
+             removed += 1
+     return removed

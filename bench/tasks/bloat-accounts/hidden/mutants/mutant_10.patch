@@ -1,0 +1,8 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -21,4 +21,4 @@
+         raise ValueError("rate cannot be negative")
+     if balance >= 1000:
+         return round(balance * (1 + rate + 0.01), 2)
+-    return round(balance * (1 + rate), 2)
++    return round(balance * (1 - rate), 2)

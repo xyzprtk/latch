@@ -1,0 +1,11 @@
+--- a/cache.py
++++ b/cache.py
+@@ -19,7 +19,7 @@
+ def get(cache, key, default=None):
+     if key == "":
+         raise ValueError("key cannot be empty")
+-    return cache.get(key, default)
++    return cache.get(key)
+ 
+ 
+ def clear_prefix(cache, prefix):

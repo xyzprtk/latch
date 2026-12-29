@@ -439,6 +439,67 @@ class PartialFailingClient:
 
 
 @pytest.mark.asyncio
+async def test_resume_repairs_and_continues_from_existing_events(tmp_path: Path) -> None:
+    log = SessionStore(tmp_path / "resume.db", session_id="s1")
+    log.emit(
+        SessionStartedEvent,
+        system_prompt=SYSTEM_PROMPT,
+        tool_definitions=[],
+        config={},
+        fingerprint="fp",
+    )
+    log.emit(UserMessageEvent, text="do the thing", origin="human")
+    call = ToolCall(
+        id="c1",
+        name="echo",
+        arguments={"message": "x"},
+        raw_arguments='{"message": "x"}',
+    )
+    log.emit(
+        ModelResponseEvent,
+        text=None,
+        reasoning_text=None,
+        tool_calls=[call],
+        finish_reason="tool_calls",
+        input_tokens=10,
+        output_tokens=5,
+        cached_tokens=0,
+        cost_usd=0.01,
+        latency_ms=1,
+    )
+    scripted = ScriptedModel([ScriptedReply(text="done")])
+    result = await run_loop(
+        log=log,
+        user_task="do the thing",
+        model="deepseek-v4.1-flash",
+        client=scripted,
+        tools=ToolRegistry([EchoTool()]),
+        sandbox=LocalSandbox(tmp_path / "workspace"),
+        artifacts_dir=tmp_path / "artifacts",
+        system_prompt=SYSTEM_PROMPT,
+        limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
+        config_snapshot={},
+        resume=True,
+    )
+    events = read_events(log.db_path, log.session_id)
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done"
+    assert result.steps == 2
+    assert result.input_tokens > 10
+    assert sum(1 for event in events if isinstance(event, SessionStartedEvent)) == 1
+    assert sum(1 for event in events if isinstance(event, UserMessageEvent)) == 1
+    repaired = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert len(repaired) == 1
+    assert repaired[0].tool_call_id == "c1"
+    assert repaired[0].is_error is True
+    sent_messages = scripted.requests[0].messages
+    assert any(
+        isinstance(message, ToolResultMessage) and message.tool_call_id == "c1"
+        for message in sent_messages
+    )
+
+
+@pytest.mark.asyncio
 async def test_retry_discards_partial_stream_and_logs_attempts(tmp_path: Path) -> None:
     log = SessionStore(tmp_path / "retry.db", session_id="r1")
     inner = PartialFailingClient()

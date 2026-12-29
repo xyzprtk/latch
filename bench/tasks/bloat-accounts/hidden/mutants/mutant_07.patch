@@ -1,0 +1,10 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -19,6 +19,6 @@
+ def apply_interest(balance, rate):
+     if rate < 0:
+         raise ValueError("rate cannot be negative")
+-    if balance >= 1000:
++    if balance > 1000:
+         return round(balance * (1 + rate + 0.01), 2)
+     return round(balance * (1 + rate), 2)

@@ -1,0 +1,11 @@
+--- a/textutil.py
++++ b/textutil.py
+@@ -9,7 +9,7 @@
+         return text
+     if limit <= 3:
+         return text[:limit]
+-    return text[: limit - 3] + "..."
++    return text[: limit - 2] + "..."
+ 
+ 
+ def count_words(text):

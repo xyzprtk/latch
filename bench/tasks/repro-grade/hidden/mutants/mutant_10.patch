@@ -1,0 +1,11 @@
+--- a/grade.py
++++ b/grade.py
+@@ -9,7 +9,7 @@
+         return "C"
+     if score >= 60:
+         return "D"
+-    return "F"
++    return "E"
+ 
+ 
+ def average(scores):
