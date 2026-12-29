@@ -172,3 +172,78 @@ def test_report_compares_pass_and_cost_with_intervals() -> None:
         mixed_full + mixed_feature, configurations=["full", "feature"], pilot=False
     )
     assert "not measurable at this sample size" in weak_report
+
+
+def test_html_report_links_trials_and_renders_traces(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from latch.core.events import (
+        ModelRequestEvent,
+        ModelResponseEvent,
+        SessionFinishedEvent,
+        SessionStartedEvent,
+        UserMessageEvent,
+    )
+    from latch.core.session import SessionStore, read_events
+    from latch_bench.report import render_html
+
+    store = SessionStore(tmp_path / "trace.db", session_id="s1")
+    store.emit(
+        SessionStartedEvent,
+        system_prompt="sys",
+        tool_definitions=[],
+        config={"model": "deepseek-v4.1-flash"},
+        fingerprint="fp",
+    )
+    store.emit(UserMessageEvent, text="fix tests", origin="human")
+    store.emit(
+        ModelRequestEvent,
+        model="deepseek-v4.1-flash",
+        message_count=2,
+        estimated_input_tokens=10,
+        attempt=1,
+    )
+    store.emit(
+        ModelResponseEvent,
+        text="done",
+        reasoning_text=None,
+        tool_calls=[],
+        finish_reason="stop",
+        input_tokens=10,
+        output_tokens=5,
+        cost_usd=0.001,
+        latency_ms=20,
+    )
+    store.emit(
+        SessionFinishedEvent,
+        stop_reason="completed",
+        steps=1,
+        input_tokens=10,
+        output_tokens=5,
+        cached_tokens=0,
+        cost_usd=0.001,
+        duration_ms=20,
+    )
+    events = read_events(store.db_path, "s1")
+    passed = _record("t<1>", 1, True, cost=0.01).model_copy(
+        update={"session_id": "s1", "database_path": str(store.db_path)}
+    )
+    failed = _record("t<1>", 1, False, cost=0.02, failure="tests_fail").model_copy(
+        update={"configuration": "feature"}
+    )
+    html = render_html(
+        [passed, failed],
+        configurations=["full", "feature"],
+        pilot=False,
+        traces={"s1": events},
+    )
+    assert html.startswith("<!doctype html>")
+    assert "Configuration comparisons" in html
+    assert "Pass result" in html
+    assert "Cost result" in html
+    assert "t&lt;1&gt;" in html
+    assert 'href="#trace-trial-full-t-1-t1-0"' in html
+    assert 'id="trace-trial-full-t-1-t1-0"' in html
+    assert "step 1" in html
+    assert "Trace events are not available" in html
+    assert "tests_fail" in html
+    assert "$0.010000" in html
+    assert "Median cached tokens" in html
