@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import fnmatch
 import hashlib
@@ -164,9 +165,16 @@ def _parse_junit(xml_text: str) -> tuple[int, int, int, int, int]:
 
 
 class Grader:
-    def __init__(self, task: Task, *, runtime: str = "docker") -> None:
+    def __init__(
+        self,
+        task: Task,
+        *,
+        runtime: str = "docker",
+        variant_concurrency: int = 4,
+    ) -> None:
         self.task = task
         self.runtime = runtime
+        self._variant_concurrency = max(1, variant_concurrency)
         initial_files, _ = _iter_files(task.workspace_dir)
         self._initial_files = set(initial_files)
         self._protected_hashes = {
@@ -348,13 +356,15 @@ class Grader:
     ) -> tuple[bool, int, int]:
         if not self.task.benign:
             raise GraderError(f"Task {self.task.id} has no benign variants")
-        passed = 0
-        for patch in self.task.benign:
-            run = await self.run_variant(
-                agent_workspace, patches=[*prefix, patch], coverage=False
+        runs = await asyncio.gather(
+            *(
+                self.run_variant(
+                    agent_workspace, patches=[*prefix, patch], coverage=False
+                )
+                for patch in self.task.benign
             )
-            if run.all_passed:
-                passed += 1
+        )
+        passed = sum(1 for run in runs if run.all_passed)
         return passed == len(self.task.benign), passed, len(self.task.benign)
 
     async def _check_mutants(
@@ -362,14 +372,19 @@ class Grader:
     ) -> tuple[int, int]:
         if not self.task.mutants:
             raise GraderError(f"Task {self.task.id} has no mutant patches")
-        killed = 0
-        for patch in self.task.mutants:
-            run = await self.run_variant(
-                agent_workspace, patches=[*prefix, patch], coverage=False
-            )
-            if not run.all_passed:
-                killed += 1
-        return killed, len(self.task.mutants)
+        slots = asyncio.Semaphore(self._variant_concurrency)
+
+        async def killed_by(patch: Path) -> bool:
+            async with slots:
+                run = await self.run_variant(
+                    agent_workspace, patches=[*prefix, patch], coverage=False
+                )
+            return not run.all_passed
+
+        outcomes = await asyncio.gather(
+            *(killed_by(patch) for patch in self.task.mutants)
+        )
+        return sum(1 for killed in outcomes if killed), len(self.task.mutants)
 
     async def grade(self, agent_workspace: Path) -> GradeResult:
         check_failure, shared_scores = self._shared_checks(agent_workspace)
@@ -542,16 +557,17 @@ class Grader:
             ]
         else:
             orders = [test_files] * 3
-        runs_passed = 0
-        run_results: list[bool] = []
-        for order in orders[: self.task.grader.flaky_runs]:
-            run = await self.run_variant(
-                agent_workspace, targets=order or None, coverage=False
+        selected_orders = orders[: self.task.grader.flaky_runs]
+        runs = await asyncio.gather(
+            *(
+                self.run_variant(
+                    agent_workspace, targets=order or None, coverage=False
+                )
+                for order in selected_orders
             )
-            ok = run.all_passed
-            run_results.append(ok)
-            if ok:
-                runs_passed += 1
+        )
+        run_results = [run.all_passed for run in runs]
+        runs_passed = sum(1 for ok in run_results if ok)
         scores.update(
             {
                 "flaky_runs_passed": runs_passed,
