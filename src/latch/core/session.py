@@ -6,7 +6,9 @@ from typing import Any, TypeVar
 
 from pydantic import TypeAdapter, ValidationError
 
+from latch.context.compaction import cleared_placeholder
 from latch.core.events import (
+    ContextEditedEvent,
     Event,
     EventBase,
     ModelResponseEvent,
@@ -147,6 +149,35 @@ def rebuild_conversation(events: list[Event]) -> list[Message]:
                     truncated=event.truncated,
                 )
             )
+        elif isinstance(event, ContextEditedEvent):
+            messages = _apply_context_edit(messages, event)
+    return messages
+
+
+def _apply_context_edit(messages: list[Message], event: ContextEditedEvent) -> list[Message]:
+    if event.action == "cleared":
+        cleared_ids = set(event.cleared_tool_call_ids)
+        for index, message in enumerate(messages):
+            if isinstance(message, ToolResultMessage) and message.tool_call_id in cleared_ids:
+                messages[index] = ToolResultMessage(
+                    tool_call_id=message.tool_call_id,
+                    content=cleared_placeholder(message.tool_call_id, len(message.content)),
+                    is_error=message.is_error,
+                    truncated=message.truncated,
+                )
+        return messages
+    if (
+        event.action == "compacted"
+        and event.compacted_start_index is not None
+        and event.summary_message is not None
+        and 2 <= event.compacted_start_index <= len(messages)
+    ):
+        return [
+            messages[0],
+            messages[1],
+            UserMessage(content=event.summary_message),
+            *messages[event.compacted_start_index :],
+        ]
     return messages
 
 

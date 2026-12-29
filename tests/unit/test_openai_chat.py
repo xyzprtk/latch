@@ -14,6 +14,7 @@ from latch.core.messages import (
 )
 from latch.models.base import (
     AttemptStarted,
+    ContextLengthError,
     Finished,
     ModelRequest,
     ProviderError,
@@ -336,6 +337,24 @@ async def test_stream_error_event_raises_retryable_model_error() -> None:
     client, http = _client(httpx.MockTransport(handler))
     try:
         with pytest.raises(RetryableModelError):
+            await _collect(client.complete(_request()))
+    finally:
+        await http.aclose()
+
+
+@pytest.mark.asyncio
+async def test_400_context_length_is_classified_for_context_recovery() -> None:
+    client, http = _error_client(
+        400,
+        body={
+            "error": {
+                "message": "This model's maximum context length is 100000 tokens. "
+                "Please reduce the length of the messages."
+            }
+        },
+    )
+    try:
+        with pytest.raises(ContextLengthError):
             await _collect(client.complete(_request()))
     finally:
         await http.aclose()

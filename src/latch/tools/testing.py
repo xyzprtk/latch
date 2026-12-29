@@ -160,7 +160,7 @@ class RunTestsTool:
             )
         lines = [
             f"Tests: {total} total, {passed} passed, {failed} failed, "
-            f"{errors} errors, {skipped} skipped ({duration:.2f}s)",
+            f"{errors} errors, {skipped} skipped",
             f"pytest exit code: {result.exit_code}",
         ]
         if total == 0:

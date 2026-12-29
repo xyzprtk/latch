@@ -6,8 +6,10 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from latch.context.compaction import CLEARED_PREFIX, ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.core.events import (
+    ContextEditedEvent,
     ErrorEvent,
     Event,
     ModelRequestEvent,
@@ -26,10 +28,11 @@ from latch.core.loop import (
     RunResult,
     run_loop,
 )
-from latch.core.messages import AssistantMessage, ToolCall, ToolResultMessage
+from latch.core.messages import AssistantMessage, ToolCall, ToolResultMessage, UserMessage
 from latch.core.session import SessionStore, read_events, rebuild_conversation
 from latch.models.base import (
     AttemptStarted,
+    ContextLengthError,
     Finished,
     ModelClient,
     ModelRequest,
@@ -49,8 +52,10 @@ from latch.sandbox.base import ExecResult, Sandbox, SandboxInfraError
 from latch.sandbox.local import LocalSandbox
 from latch.tools.base import ToolContext, ToolResult
 from latch.tools.echo import EchoInput, EchoTool
+from latch.tools.files import EditFileTool, ReadFileTool, WriteFileTool
 from latch.tools.registry import ToolRegistry
 from latch.tools.shell import BashTool
+from latch.tools.testing import RunTestsTool
 
 
 async def _no_sleep(delay: float) -> None:
@@ -79,6 +84,17 @@ class LargeTool:
         return ToolResult(content="\n".join(f"row {n}" for n in range(1, 50001)))
 
 
+class MidTool:
+    name = "mid"
+    description = "Return a medium result."
+    input_model = EchoInput
+    read_only = True
+
+    async def run(self, args: BaseModel, ctx: ToolContext) -> ToolResult:
+        del args, ctx
+        return ToolResult(content="m" * 4000)
+
+
 class BrokenSandbox:
     async def exec(self, command: str, timeout_s: float) -> ExecResult:
         del command, timeout_s
@@ -91,6 +107,9 @@ class BrokenSandbox:
     async def write_file(self, path: str, data: bytes) -> None:
         del path, data
         raise SandboxInfraError("container is gone")
+
+    async def state_hash(self) -> str:
+        return "broken-sandbox"
 
     async def close(self) -> None:
         return None
@@ -107,6 +126,8 @@ async def _run(
     clock: Callable[[], float] = time.monotonic,
     sandbox: Sandbox | None = None,
     permissions: PermissionPolicy | None = None,
+    context_config: ContextConfig | None = None,
+    doom_loop_enabled: bool = True,
 ) -> tuple[RunResult, list[Event], ScriptedModel]:
     log = SessionStore(tmp_path / "latch.db", session_id="s1")
     active_sandbox = sandbox or LocalSandbox(tmp_path / "workspace")
@@ -134,6 +155,8 @@ async def _run(
         max_output_tokens=256,
         on_text=on_text,
         clock=clock,
+        context_config=context_config,
+        doom_loop_enabled=doom_loop_enabled,
     )
     return result, read_events(log.db_path, log.session_id), scripted
 
@@ -740,3 +763,605 @@ async def test_sandbox_failure_stops_run_as_infra_error(tmp_path: Path) -> None:
     final = events[-1]
     assert isinstance(final, SessionFinishedEvent)
     assert final.stop_reason == "infra_error"
+
+
+@pytest.mark.asyncio
+async def test_clearing_old_tool_results_preserves_calls_and_task(tmp_path: Path) -> None:
+    config = ContextConfig(
+        window_tokens=2000,
+        clear_threshold=0.2,
+        clear_target=0.1,
+        keep_recent_tool_results=1,
+        compact_enabled=False,
+    )
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[
+                    tool_call("mid", {"message": "one"}, call_id="c1"),
+                    tool_call("mid", {"message": "two"}, call_id="c2"),
+                ],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="done"),
+        ],
+        registry=ToolRegistry([MidTool()]),
+        context_config=config,
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done"
+    edited = [event for event in events if isinstance(event, ContextEditedEvent)]
+    assert len(edited) == 1
+    assert edited[0].action == "cleared"
+    assert edited[0].cleared_tool_call_ids == ["c1"]
+    assert edited[0].tokens_after < edited[0].tokens_before
+    sent = scripted.requests[1].messages
+    assert isinstance(sent[1], UserMessage)
+    assert sent[1].content == "do the thing"
+    assert isinstance(sent[2], AssistantMessage)
+    assert [call.id for call in sent[2].tool_calls] == ["c1", "c2"]
+    results = [message for message in sent if isinstance(message, ToolResultMessage)]
+    assert len(results) == 2
+    assert results[0].tool_call_id == "c1"
+    assert results[0].content.startswith(CLEARED_PREFIX)
+    assert results[1].tool_call_id == "c2"
+    assert results[1].content == "m" * 4000
+
+
+@pytest.mark.asyncio
+async def test_context_length_error_compacts_once_then_retries(tmp_path: Path) -> None:
+    config = ContextConfig(window_tokens=100_000, keep_recent_messages=2)
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                text="working notes " * 400,
+                tool_calls=[tool_call("mid", {"message": "one"}, call_id="c1")],
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=40, output_tokens=10),
+                cost_usd=0.001,
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "two"}, call_id="c2")],
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=60, output_tokens=10),
+                cost_usd=0.001,
+            ),
+            ContextLengthError("maximum context length exceeded"),
+            ScriptedReply(
+                text="Summary: two echo calls were completed.",
+                usage=TokenUsage(input_tokens=800, output_tokens=20, cached_tokens=100),
+                cost_usd=0.05,
+            ),
+            ScriptedReply(
+                text="finished",
+                usage=TokenUsage(input_tokens=100, output_tokens=5),
+                cost_usd=0.002,
+            ),
+        ],
+        registry=ToolRegistry([MidTool()]),
+        context_config=config,
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "finished"
+    assert result.cost_usd == pytest.approx(0.054)
+    error = [event for event in events if isinstance(event, ErrorEvent)]
+    assert [(item.kind, item.retried) for item in error] == [("context_length", True)]
+    edits = [event for event in events if isinstance(event, ContextEditedEvent)]
+    assert [edit.action for edit in edits] == ["cleared", "compacted"]
+    compacted = edits[1]
+    assert compacted.summary == "Summary: two echo calls were completed."
+    assert compacted.input_tokens == 800
+    assert compacted.output_tokens == 20
+    assert compacted.cached_tokens == 100
+    assert compacted.cost_usd == pytest.approx(0.05)
+    assert compacted.usage_estimated is False
+    assert compacted.tokens_after < compacted.tokens_before
+    assert len(scripted.requests) == 5
+    summary_request = scripted.requests[3]
+    assert summary_request.tools == []
+    assert "compact" in (summary_request.messages[0].content or "").lower()
+    retried_request = scripted.requests[4]
+    assert retried_request.messages[1].content == "do the thing"
+    assert isinstance(retried_request.messages[2], UserMessage)
+    assert "[Conversation summary of earlier work]" in retried_request.messages[2].content
+    assert "Files changed by tools:" in retried_request.messages[2].content
+    assert "Tests run:" in retried_request.messages[2].content
+
+
+@pytest.mark.asyncio
+async def test_second_context_length_error_stops_context_overflow(tmp_path: Path) -> None:
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ContextLengthError("maximum context length exceeded"),
+            ContextLengthError("maximum context length exceeded"),
+        ],
+        context_config=ContextConfig(window_tokens=100_000),
+    )
+    assert result.stop_reason == "context_overflow"
+    assert len(scripted.requests) == 2
+    errors = [event for event in events if isinstance(event, ErrorEvent)]
+    assert [(item.kind, item.retried) for item in errors] == [
+        ("context_length", True),
+        ("context_length", False),
+    ]
+    finished = events[-1]
+    assert isinstance(finished, SessionFinishedEvent)
+    assert finished.stop_reason == "context_overflow"
+
+
+@pytest.mark.asyncio
+async def test_summary_failure_falls_back_to_clearing_and_counts_cost(tmp_path: Path) -> None:
+    config = ContextConfig(window_tokens=100_000, keep_recent_messages=2)
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "one"}, call_id="c1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "two"}, call_id="c2")],
+                finish_reason="tool_calls",
+            ),
+            ContextLengthError("maximum context length exceeded"),
+            ScriptedReply(
+                text="",
+                finish_reason="stop",
+                usage=TokenUsage(input_tokens=300, output_tokens=0),
+                cost_usd=0.03,
+            ),
+            ScriptedReply(text="done after fallback"),
+        ],
+        registry=ToolRegistry([MidTool()]),
+        context_config=config,
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done after fallback"
+    assert result.cost_usd >= 0.03
+    errors = [event for event in events if isinstance(event, ErrorEvent)]
+    assert any(item.kind == "compaction_failed" for item in errors)
+    edits = [event for event in events if isinstance(event, ContextEditedEvent)]
+    assert [edit.action for edit in edits] == ["cleared"]
+    retried_messages = scripted.requests[4].messages
+    assert any(
+        isinstance(message, ToolResultMessage)
+        and message.content.startswith(CLEARED_PREFIX)
+        for message in retried_messages
+    )
+    assert not any(
+        isinstance(message, UserMessage)
+        and "[Conversation summary" in message.content
+        for message in retried_messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_summary_too_long_falls_back_to_clearing(tmp_path: Path) -> None:
+    config = ContextConfig(window_tokens=100_000, keep_recent_messages=2)
+    result, events, _ = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "one"}, call_id="c1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "two"}, call_id="c2")],
+                finish_reason="tool_calls",
+            ),
+            ContextLengthError("maximum context length exceeded"),
+            ContextLengthError("summary request too long"),
+            ScriptedReply(text="done"),
+        ],
+        registry=ToolRegistry([MidTool()]),
+        context_config=config,
+    )
+    assert result.stop_reason == "completed"
+    errors = [event for event in events if isinstance(event, ErrorEvent)]
+    assert any(item.kind == "compaction_failed" for item in errors)
+    assert any(
+        isinstance(event, ContextEditedEvent) and event.action == "cleared"
+        for event in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_summary_cost_counts_against_cost_limit(tmp_path: Path) -> None:
+    config = ContextConfig(window_tokens=100_000, keep_recent_messages=2)
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "one"}, call_id="c1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("mid", {"message": "two"}, call_id="c2")],
+                finish_reason="tool_calls",
+            ),
+            ContextLengthError("maximum context length exceeded"),
+            ScriptedReply(
+                text="",
+                finish_reason="stop",
+                usage=TokenUsage(input_tokens=300, output_tokens=0),
+                cost_usd=0.03,
+            ),
+        ],
+        limits=Limits(max_steps=10, max_cost_usd=0.02, max_time_s=100.0),
+        registry=ToolRegistry([MidTool()]),
+        context_config=config,
+    )
+    assert result.stop_reason == "max_cost"
+    assert result.cost_usd >= 0.03
+    assert len(scripted.requests) == 4
+
+
+@pytest.mark.asyncio
+async def test_estimated_request_over_window_stops_before_model_call(tmp_path: Path) -> None:
+    result, events, scripted = await _run(
+        tmp_path,
+        [ScriptedReply(text="unused")],
+        context_config=ContextConfig(window_tokens=10),
+    )
+    assert result.stop_reason == "context_overflow"
+    assert scripted.requests == []
+    assert any(
+        isinstance(event, ErrorEvent) and event.kind == "context_overflow"
+        for event in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_consecutive_requests_share_fixed_prompt_tools_and_session(tmp_path: Path) -> None:
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("echo", {"message": "x"}, call_id="c1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="done"),
+        ],
+        registry=ToolRegistry([EchoTool(), LargeTool()]),
+    )
+    assert result.stop_reason == "completed"
+    assert len(scripted.requests) == 2
+    first, second = scripted.requests
+    assert first.session_id == second.session_id == "s1"
+    assert first.messages[0].content == SYSTEM_PROMPT
+    assert second.messages[0].content == SYSTEM_PROMPT
+    assert second.messages[: len(first.messages)] == first.messages
+    assert first.tools == second.tools
+    assert [tool.name for tool in first.tools] == ["echo", "big"]
+    assert first.model == second.model
+    assert first.max_output_tokens == second.max_output_tokens
+    started = next(event for event in events if isinstance(event, SessionStartedEvent))
+    assert started.system_prompt == SYSTEM_PROMPT
+    assert [tool.name for tool in started.tool_definitions] == ["echo", "big"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_identical_failing_call_stops_doom_loop(tmp_path: Path) -> None:
+    failing = {
+        "tool_calls": [
+            tool_call("bash", {"command": "echo bad >&2; exit 3"}, call_id="c1")
+        ],
+        "finish_reason": "tool_calls",
+    }
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(**failing),
+            ScriptedReply(**failing),
+            ScriptedReply(**failing),
+            ScriptedReply(text="unused"),
+        ],
+        registry=ToolRegistry([BashTool()]),
+        limits=Limits(max_steps=10, max_cost_usd=10.0, max_time_s=100.0),
+    )
+    assert result.stop_reason == "doom_loop"
+    assert len(scripted.requests) == 3
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert len(finished) == 3
+    assert "[Notice:" not in finished[0].result
+    assert "[Notice:" in finished[1].result
+    assert "[Doom loop:" in finished[2].result
+    assert any(
+        isinstance(event, ErrorEvent) and event.kind == "doom_loop"
+        for event in events
+    )
+    assert isinstance(events[-1], SessionFinishedEvent)
+    assert events[-1].stop_reason == "doom_loop"
+
+
+@pytest.mark.asyncio
+async def test_alternating_failing_calls_stop_doom_loop(tmp_path: Path) -> None:
+    commands = ["echo first >&2; exit 3", "echo second >&2; exit 4"]
+    replies = []
+    for index in range(5):
+        replies.append(
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "bash",
+                        {"command": commands[index % 2]},
+                        call_id=f"c{index}",
+                    )
+                ],
+                finish_reason="tool_calls",
+            )
+        )
+    result, events, scripted = await _run(
+        tmp_path,
+        replies + [ScriptedReply(text="unused")],
+        registry=ToolRegistry([BashTool()]),
+        limits=Limits(max_steps=10, max_cost_usd=10.0, max_time_s=100.0),
+    )
+    assert result.stop_reason == "doom_loop"
+    assert len(scripted.requests) == 5
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert "[Doom loop:" in finished[-1].result
+
+
+@pytest.mark.asyncio
+async def test_repeated_failing_run_tests_after_edits_is_not_doom_loop(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "test_calc.py").write_text(
+        "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+        encoding="utf-8",
+    )
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("run_tests", {}, call_id="t1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "write_file",
+                        {"path": "notes.txt", "content": "one\n"},
+                        call_id="w1",
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("run_tests", {}, call_id="t2")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "write_file",
+                        {"path": "notes.txt", "content": "two\n"},
+                        call_id="w2",
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("run_tests", {}, call_id="t3")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="done"),
+        ],
+        registry=ToolRegistry([RunTestsTool(), WriteFileTool()]),
+        limits=Limits(max_steps=10, max_cost_usd=10.0, max_time_s=100.0),
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done"
+    finished = [
+        event
+        for event in events
+        if isinstance(event, ToolFinishedEvent) and event.name == "run_tests"
+    ]
+    assert len(finished) == 3
+    assert all("[Doom loop:" not in event.result for event in finished)
+    assert all("[Notice:" not in event.result for event in finished)
+    assert len(scripted.requests) == 6
+
+
+@pytest.mark.asyncio
+async def test_resume_clears_read_hashes_and_uses_same_workspace(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    log = SessionStore(tmp_path / "resume.db", session_id="s1")
+    tools = ToolRegistry([WriteFileTool(), ReadFileTool(), EditFileTool()])
+    first_client = ScriptedModel(
+        [
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "write_file",
+                        {"path": "app.py", "content": "x = 1\n"},
+                        call_id="c1",
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+            KeyboardInterrupt(),
+        ]
+    )
+    with pytest.raises(KeyboardInterrupt):
+        await run_loop(
+            log=log,
+            user_task="change x to 2",
+            model="deepseek-v4.1-flash",
+            client=first_client,
+            tools=tools,
+            sandbox=LocalSandbox(workspace),
+            artifacts_dir=tmp_path / "artifacts",
+            system_prompt=SYSTEM_PROMPT,
+            limits=Limits(max_steps=10, max_cost_usd=10.0, max_time_s=100.0),
+            config_snapshot={},
+            max_output_tokens=256,
+        )
+    assert (workspace / "app.py").read_text(encoding="utf-8") == "x = 1\n"
+    first_events = read_events(log.db_path, log.session_id)
+    assert not any(isinstance(event, SessionFinishedEvent) for event in first_events)
+
+    resumed_log = SessionStore(log.db_path, session_id="s1")
+    second_client = ScriptedModel(
+        [
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "edit_file",
+                        {"path": "app.py", "old_text": "x = 1", "new_text": "x = 2"},
+                        call_id="c2",
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("read_file", {"path": "app.py"}, call_id="c3")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "edit_file",
+                        {"path": "app.py", "old_text": "x = 1", "new_text": "x = 2"},
+                        call_id="c4",
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="done"),
+        ]
+    )
+    result = await run_loop(
+        log=resumed_log,
+        user_task="change x to 2",
+        model="deepseek-v4.1-flash",
+        client=second_client,
+        tools=tools,
+        sandbox=LocalSandbox(workspace),
+        artifacts_dir=tmp_path / "artifacts",
+        system_prompt=SYSTEM_PROMPT,
+        limits=Limits(max_steps=10, max_cost_usd=10.0, max_time_s=100.0),
+        config_snapshot={},
+        max_output_tokens=256,
+        resume=True,
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done"
+    assert (workspace / "app.py").read_text(encoding="utf-8") == "x = 2\n"
+    events = read_events(log.db_path, log.session_id)
+    finished = {
+        event.tool_call_id: event
+        for event in events
+        if isinstance(event, ToolFinishedEvent)
+    }
+    assert "has not been read yet" in finished["c2"].result
+    assert finished["c2"].is_error is True
+    assert finished["c4"].result.startswith("Edited app.py")
+    assert any(isinstance(event, SessionFinishedEvent) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_compaction_that_does_not_reduce_context_is_skipped(tmp_path: Path) -> None:
+    config = ContextConfig(
+        window_tokens=1000,
+        clear_enabled=False,
+        compact_threshold=0.3,
+        keep_recent_messages=2,
+        min_compact_older_tokens=0,
+    )
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[tool_call("echo", {"message": "one"}, call_id="c1")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                tool_calls=[tool_call("echo", {"message": "two"}, call_id="c2")],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(
+                text="too long summary " * 100,
+                usage=TokenUsage(input_tokens=50, output_tokens=400),
+                cost_usd=0.01,
+            ),
+            ScriptedReply(text="done"),
+        ],
+        context_config=config,
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done"
+    assert result.cost_usd >= 0.01
+    errors = [event for event in events if isinstance(event, ErrorEvent)]
+    assert any(
+        item.kind == "compaction_failed" and "did not reduce" in item.message
+        for item in errors
+    )
+    assert not any(
+        isinstance(event, ContextEditedEvent) and event.action == "compacted"
+        for event in events
+    )
+    retried_messages = scripted.requests[3].messages
+    assert not any(
+        isinstance(message, UserMessage)
+        and "[Conversation summary" in message.content
+        for message in retried_messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_long_task_overflows_without_context_management_and_completes_with_it(
+    tmp_path: Path,
+) -> None:
+    rounds = 6
+    replies = [
+        ScriptedReply(
+            tool_calls=[
+                tool_call("mid", {"message": f"call {index}"}, call_id=f"c{index}")
+            ],
+            finish_reason="tool_calls",
+        )
+        for index in range(rounds)
+    ]
+    replies.append(ScriptedReply(text="done"))
+    result, events, _ = await _run(
+        tmp_path / "with-context",
+        replies,
+        registry=ToolRegistry([MidTool()]),
+        limits=Limits(max_steps=20, max_cost_usd=10.0, max_time_s=100.0),
+        context_config=ContextConfig(window_tokens=4000, keep_recent_messages=4),
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "done"
+    assert any(
+        isinstance(event, ContextEditedEvent) and event.action == "cleared"
+        for event in events
+    )
+    assert not any(
+        isinstance(event, ErrorEvent) and event.kind == "context_overflow"
+        for event in events
+    )
+
+    overflow_result, overflow_events, _ = await _run(
+        tmp_path / "without-context",
+        replies,
+        registry=ToolRegistry([MidTool()]),
+        limits=Limits(max_steps=20, max_cost_usd=10.0, max_time_s=100.0),
+        context_config=ContextConfig(
+            window_tokens=4000,
+            clear_enabled=False,
+            compact_enabled=False,
+        ),
+    )
+    assert overflow_result.stop_reason == "context_overflow"
+    assert overflow_result.final_text == ""
+    assert any(
+        isinstance(event, ErrorEvent) and event.kind == "context_overflow"
+        for event in overflow_events
+    )

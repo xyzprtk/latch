@@ -33,6 +33,9 @@ class FakeContainerSandbox:
     async def write_file(self, path: str, data: bytes) -> None:
         await self._inner.write_file(path, data)
 
+    async def state_hash(self) -> str:
+        return await self._inner.state_hash()
+
     async def close(self) -> None:
         await self._inner.close()
 
