@@ -413,6 +413,7 @@ class OpenCodeEnvironment:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=64 * 1024 * 1024,
         )
         assert process.stdout is not None and process.stderr is not None
         stderr_task = asyncio.create_task(process.stderr.read())
@@ -552,15 +553,21 @@ class OpenCodeEnvironment:
             with contextlib.suppress(Exception):
                 process.kill()
             raise
+        except Exception as exc:
+            await _docker([self.runtime, "rm", "-f", container_name], timeout_s=10.0)
+            with contextlib.suppress(Exception):
+                process.kill()
+            stop_reason = "infra_error"
+            error = f"OpenCode run failed: {type(exc).__name__}: {exc}"[:1000]
         finally:
+            stderr_bytes = b""
             with contextlib.suppress(Exception):
                 stderr_bytes = await asyncio.wait_for(stderr_task, timeout=2.0)
-            if not stderr_bytes:
-                stderr_bytes = b""
             stderr_text = stderr_bytes.decode("utf-8", errors="replace")
-            (home_dir.parent / "opencode-stderr.txt").write_text(
-                stderr_text, encoding="utf-8"
-            )
+            with contextlib.suppress(OSError):
+                (home_dir.parent / "opencode-stderr.txt").write_text(
+                    stderr_text, encoding="utf-8"
+                )
         wall_time_s = time.monotonic() - started
         if usage_limit_message is not None:
             raise UsageLimitError(
