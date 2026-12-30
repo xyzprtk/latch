@@ -35,6 +35,8 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
     fake = tmp_path / "fake-opencode"
     fake.write_text(
         "#!/bin/sh\n"
+        "python3 -c 'import json; print(json.dumps({\"type\":\"text\","
+        "\"sessionID\":\"fake-session\",\"part\":{\"text\":\"x\"*100000}}))'\n"
         "echo '{\"type\":\"step_start\",\"sessionID\":\"fake-session\"}'\n"
         "echo '{\"type\":\"tool_use\",\"sessionID\":\"fake-session\","
         "\"part\":{\"type\":\"tool\",\"state\":{\"status\":\"error\"}}}'\n"
