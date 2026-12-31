@@ -66,6 +66,17 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
     limit_fake.chmod(0o755)
     limit_workspace = tmp_path / "limit-workspace"
     limit_workspace.mkdir()
+    timeout_fake = tmp_path / "timeout-opencode"
+    timeout_fake.write_text(
+        "#!/bin/sh\n"
+        "echo '{\"type\":\"step_start\",\"sessionID\":\"fake-session\"}'\n"
+        "sleep 5\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    timeout_fake.chmod(0o755)
+    timeout_workspace = tmp_path / "timeout-workspace"
+    timeout_workspace.mkdir()
     try:
         result = await env.run_trial(
             workspace=workspace,
@@ -85,6 +96,15 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
                 instruction="do the thing",
                 limits=TaskLimits(max_steps=3, max_cost_usd=1.0, timeout_s=30.0),
             )
+        env.binary = timeout_fake
+        timed_out = await env.run_trial(
+            workspace=timeout_workspace,
+            home_dir=tmp_path / "timeout-home",
+            model="deepseek-v4.1-flash",
+            reasoning_effort="max",
+            instruction="do the thing",
+            limits=TaskLimits(max_steps=3, max_cost_usd=1.0, timeout_s=2.0),
+        )
     finally:
         await env.stop()
     assert result.stop_reason == "completed"
@@ -95,5 +115,8 @@ async def test_opencode_environment_runs_fake_cli_and_parses_usage(tmp_path: Pat
     assert result.cost_usd > 0
     assert result.tool_error_count == 1
     assert result.session_id == "fake-session"
+    assert result.cost_incomplete is False
+    assert timed_out.stop_reason == "max_time"
+    assert timed_out.cost_incomplete is True
     assert (workspace / "edited.txt").read_text() == "edited\n"
     assert (home.parent / "opencode-events.jsonl").exists()

@@ -42,6 +42,7 @@ class ConfigSummary:
     cache_hit_rate: float | None
     uncached_input_tokens_per_request: float | None
     missed_reuse_tokens_per_request: float | None
+    cost_incomplete: int
     failure_categories: dict[str, int]
     stop_reasons: dict[str, int]
     per_task: tuple[TaskSummary, ...]
@@ -313,6 +314,7 @@ def summarize(
             cache_hit_rate=None,
             uncached_input_tokens_per_request=None,
             missed_reuse_tokens_per_request=None,
+            cost_incomplete=0,
             failure_categories={},
             stop_reasons={},
             per_task=(),
@@ -407,6 +409,7 @@ def summarize(
         cache_hit_rate=cache_hit_rate,
         uncached_input_tokens_per_request=uncached_mean,
         missed_reuse_tokens_per_request=missed_mean,
+        cost_incomplete=sum(1 for item in clean if item.cost_incomplete),
         failure_categories=dict(sorted(failure_categories.items())),
         stop_reasons=dict(sorted(stop_reasons.items())),
         per_task=tuple(task_rows),

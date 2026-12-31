@@ -93,6 +93,7 @@ class RunResult:
     cached_tokens: int
     cost_usd: float
     duration_ms: int
+    cost_incomplete: bool = False
 
 
 @dataclass
@@ -357,6 +358,7 @@ async def run_loop(
     stop_reason: StopReason = "completed"
     final_text = ""
     pending_error: UsageLimitError | None = None
+    cost_incomplete = False
     empty_replies = 0
 
     existing_events = log.events() if resume else []
@@ -461,6 +463,7 @@ async def run_loop(
                         retried=False,
                     )
                     stop_reason = "max_time"
+                    cost_incomplete = True
                     break
                 except UsageLimitError as exc:
                     log.emit(ErrorEvent, kind="usage_limit", message=str(exc), retried=False)
@@ -611,6 +614,7 @@ async def run_loop(
                 retried=False,
             )
             stop_reason = "max_time"
+            cost_incomplete = True
             break
         except asyncio.CancelledError:
             log.emit(
@@ -972,6 +976,7 @@ async def run_loop(
         cached_tokens=budget.cached_tokens,
         cost_usd=budget.cost_usd,
         duration_ms=duration_ms,
+        cost_incomplete=cost_incomplete,
     )
     run_result = RunResult(
         session_id=log.session_id,
@@ -984,6 +989,7 @@ async def run_loop(
         cached_tokens=budget.cached_tokens,
         cost_usd=budget.cost_usd,
         duration_ms=duration_ms,
+        cost_incomplete=cost_incomplete,
     )
     if pending_error is not None:
         raise pending_error

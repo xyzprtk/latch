@@ -90,6 +90,7 @@ def test_old_records_without_regrade_fields_load(tmp_path: Path) -> None:
     raw.pop("regrade_commit", None)
     raw.pop("uncached_input_tokens_per_request", None)
     raw.pop("missed_reuse_tokens_per_request", None)
+    raw.pop("cost_incomplete", None)
     path = tmp_path / "legacy.jsonl"
     path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
     loaded = load_records(path)
@@ -97,6 +98,7 @@ def test_old_records_without_regrade_fields_load(tmp_path: Path) -> None:
     assert loaded[0].regrade_commit is None
     assert loaded[0].uncached_input_tokens_per_request is None
     assert loaded[0].missed_reuse_tokens_per_request is None
+    assert loaded[0].cost_incomplete is False
 
 
 def test_stop_reason_mapping() -> None:

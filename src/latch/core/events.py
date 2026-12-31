@@ -120,6 +120,7 @@ class SessionFinishedEvent(EventBase):
     cached_tokens: int
     cost_usd: float
     duration_ms: int
+    cost_incomplete: bool = False
 
 
 type Event = Annotated[

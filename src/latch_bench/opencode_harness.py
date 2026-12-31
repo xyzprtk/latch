@@ -57,6 +57,7 @@ class OpenCodeRunResult:
     error: str | None
     uncached_input_tokens_per_request: float | None = None
     missed_reuse_tokens_per_request: float | None = None
+    cost_incomplete: bool = False
 
 
 def _step_request_usage(tokens: dict[str, Any]) -> tuple[int, int]:
@@ -444,6 +445,8 @@ class OpenCodeEnvironment:
         session_id: str | None = None
         stop_reason: str | None = None
         error: str | None = None
+        cost_incomplete = False
+        in_reply = False
         last_event_error: str | None = None
         usage_limit_message: str | None = None
         deadline = started + limits.timeout_s
@@ -452,12 +455,14 @@ class OpenCodeEnvironment:
             nonlocal steps, input_tokens, output_tokens, cached_tokens, cost_usd
             nonlocal tool_error_count, session_id, stop_reason, error
             nonlocal last_event_error, usage_limit_message
+            nonlocal cost_incomplete, in_reply
             assert process.stdout is not None
             with events_path.open("w", encoding="utf-8") as handle:
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         stop_reason = "max_time"
+                        cost_incomplete = in_reply
                         return
                     try:
                         line_bytes = await asyncio.wait_for(
@@ -465,6 +470,7 @@ class OpenCodeEnvironment:
                         )
                     except TimeoutError:
                         stop_reason = "max_time"
+                        cost_incomplete = in_reply
                         return
                     if not line_bytes:
                         return
@@ -483,6 +489,10 @@ class OpenCodeEnvironment:
                     if isinstance(event.get("sessionID"), str):
                         session_id = event["sessionID"]
                     event_type = event.get("type")
+                    if event_type == "step_start":
+                        in_reply = True
+                    elif event_type == "step_finish":
+                        in_reply = False
                     raw_error = event.get("error")
                     if isinstance(raw_error, dict):
                         detail = " ".join(
@@ -618,4 +628,5 @@ class OpenCodeEnvironment:
             error=error,
             uncached_input_tokens_per_request=uncached_per_request,
             missed_reuse_tokens_per_request=missed_per_request,
+            cost_incomplete=cost_incomplete,
         )

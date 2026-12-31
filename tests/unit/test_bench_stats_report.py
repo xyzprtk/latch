@@ -30,6 +30,7 @@ def _record(
     cached_tokens: int = 0,
     uncached_per_request: float | None = None,
     missed_per_request: float | None = None,
+    cost_incomplete: bool = False,
 ) -> TrialRecord:
     return TrialRecord(
         task_id=task_id,
@@ -52,6 +53,7 @@ def _record(
         uncached_input_tokens_per_request=uncached_per_request,
         missed_reuse_tokens_per_request=missed_per_request,
         cost_usd=cost,
+        cost_incomplete=cost_incomplete,
         wall_time_s=wall,
         error="boom" if status == "infra_error" else None,
         recorded_at=datetime.now(UTC),
@@ -370,6 +372,7 @@ def test_summary_and_reports_show_cache_measures_next_to_hit_rate() -> None:
             cached_tokens=500,
             uncached_per_request=200.0,
             missed_per_request=50.0,
+            cost_incomplete=True,
         ),
         _record(
             "t2",
@@ -385,11 +388,14 @@ def test_summary_and_reports_show_cache_measures_next_to_hit_rate() -> None:
     assert summary.cache_hit_rate == 0.5
     assert summary.uncached_input_tokens_per_request == 300.0
     assert summary.missed_reuse_tokens_per_request == 100.0
+    assert summary.cost_incomplete == 1
     markdown = render_markdown(records, configurations=["full"])
     assert "Cache hit rate: 50.0%" in markdown
     assert "Uncached input tokens per request: 300.0" in markdown
     assert "Missed reuse tokens per request: 100.0" in markdown
+    assert "Cost incomplete trials: 1" in markdown
     html = render_html(records, configurations=["full"])
     assert "Cache hit rate: 50.0%" in html
     assert "Uncached input tokens per request: 300.0" in html
     assert "Missed reuse tokens per request: 100.0" in html
+    assert "Cost incomplete trials: 1" in html

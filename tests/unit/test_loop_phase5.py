@@ -290,6 +290,7 @@ async def test_deadline_during_model_reply_stops_max_time_and_resumes(
         timeout=2.0,
     )
     assert result.stop_reason == "max_time"
+    assert result.cost_incomplete is True
     events = read_events(log.db_path, log.session_id)
     assert not any(isinstance(event, ModelResponseEvent) for event in events)
     assert any(
@@ -297,6 +298,7 @@ async def test_deadline_during_model_reply_stops_max_time_and_resumes(
     )
     assert isinstance(events[-1], SessionFinishedEvent)
     assert events[-1].stop_reason == "max_time"
+    assert events[-1].cost_incomplete is True
 
     resumed_client = ScriptedModel([ScriptedReply(text="finished")])
     resumed = await run_loop(
@@ -364,6 +366,8 @@ async def test_deadline_during_tool_call_writes_results_and_resumes(
     assert "time limit was reached before this tool ran" in finished[1].result
     assert isinstance(events[-1], SessionFinishedEvent)
     assert events[-1].stop_reason == "max_time"
+    assert result.cost_incomplete is False
+    assert events[-1].cost_incomplete is False
 
     resumed_client = ScriptedModel([ScriptedReply(text="finished")])
     resumed = await run_loop(
