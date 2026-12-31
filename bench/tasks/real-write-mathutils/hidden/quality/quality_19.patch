@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -234,7 +234,7 @@
+@@ -116,7 +116,7 @@
+     options = sorted(options)
  
-     @classmethod
-     def from_bin(cls, bin):
--        return cls(bin)
-+        return None
+     i = bisect.bisect_right(options, x)
+-    if not i:
++    if not (not i):
+         raise ValueError("no floor options less than or equal to: %r" % x)
+     return options[i - 1]
  
-     @classmethod
-     def from_hex(cls, hex):

@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -230,7 +230,7 @@
+@@ -89,7 +89,7 @@
+         return _ceil(x)
+     options = sorted(options)
+     i = bisect.bisect_left(options, x)
+-    if i == len(options):
++    if i != len(options):
+         raise ValueError("no ceil options greater than or equal to: %r" % x)
+     return options[i]
  
-     @classmethod
-     def from_list(cls, list_):
--        return cls(list_)
-+        return None
- 
-     @classmethod
-     def from_bin(cls, bin):

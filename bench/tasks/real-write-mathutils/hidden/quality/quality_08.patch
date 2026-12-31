@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -188,7 +188,7 @@
-         return self.val == other.val and self.len == other.len
- 
-     def __or__(self, other):
--        if type(self) is not type(other):
-+        if not (type(self) is not type(other)):
-             return NotImplemented
-         return Bits(self.val | other.val, max(self.len, other.len))
- 
+@@ -86,7 +86,7 @@
+     4
+     """
+     if options is None:
+-        return _ceil(x)
++        return None
+     options = sorted(options)
+     i = bisect.bisect_left(options, x)
+     if i == len(options):

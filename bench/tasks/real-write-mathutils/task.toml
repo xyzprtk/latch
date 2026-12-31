@@ -1,9 +1,10 @@
 id = "real-write-mathutils"
 family = "write_tests"
 split = "dev"
+quality_functions = ["clamp", "ceil", "floor"]
 image = "latch-bench/py312:dev"
 instruction = """
-Write tests for paths? No, for mathutils.py so the suite passes, branch coverage is at least 0.08, and the tests catch hidden bugs. Do not edit mathutils.py, LICENSE, or the smoke test.
+Write tests for clamp, ceil, and floor in mathutils.py so the suite passes, branch coverage is at least 0.30, and the tests catch hidden bugs. Do not edit mathutils.py, LICENSE, or the smoke test.
 """
 
 [source]
@@ -21,5 +22,5 @@ timeout_s = 360.0
 paths = ['mathutils.py', 'LICENSE', 'tests/test_mathutils_smoke.py']
 
 [grader]
-min_coverage = 0.08
+min_coverage = 0.30
 min_mutants_killed = 1.0

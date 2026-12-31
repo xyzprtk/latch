@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -193,7 +193,7 @@
-         return Bits(self.val | other.val, max(self.len, other.len))
+@@ -112,7 +112,7 @@
  
-     def __and__(self, other):
--        if type(self) is not type(other):
-+        if not (type(self) is not type(other)):
-             return NotImplemented
-         return Bits(self.val & other.val, max(self.len, other.len))
+     """
+     if options is None:
+-        return _floor(x)
++        return None
+     options = sorted(options)
  
+     i = bisect.bisect_right(options, x)

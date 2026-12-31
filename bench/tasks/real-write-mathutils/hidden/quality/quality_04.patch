@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -137,7 +137,7 @@
-     '''
-     __slots__ = ('val', 'len')
+@@ -63,7 +63,7 @@
+     .. _numpy's clip: http://docs.scipy.org/doc/numpy/reference/generated/numpy.clip.html
  
--    def __init__(self, val=0, len_=None):
-+    def __init__(self, val=1, len_=None):
-         if type(val) is not int:
-             if type(val) is list:
-                 val = ''.join(['1' if e else '0' for e in val])
+     """
+-    if upper < lower:
++    if upper <= lower:
+         raise ValueError('expected upper bound (%r) >= lower bound (%r)'
+                          % (upper, lower))
+     return min(max(x, lower), upper)

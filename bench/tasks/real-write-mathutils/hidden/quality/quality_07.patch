@@ -1,11 +1,12 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -183,7 +183,7 @@
-         return self.len
+@@ -64,8 +64,7 @@
  
-     def __eq__(self, other):
--        if type(self) is not type(other):
-+        if not (type(self) is not type(other)):
-             return NotImplemented
-         return self.val == other.val and self.len == other.len
+     """
+     if upper < lower:
+-        raise ValueError('expected upper bound (%r) >= lower bound (%r)'
+-                         % (upper, lower))
++        pass
+     return min(max(x, lower), upper)
+ 
  

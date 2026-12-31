@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -169,7 +169,7 @@
-         self.len = len_
- 
-     def __getitem__(self, k):
--        if type(k) is slice:
-+        if not (type(k) is slice):
-             return Bits(self.as_bin()[k])
-         if type(k) is int:
-             if k < 0:
+@@ -85,7 +85,7 @@
+     >>> ceil(4, options=VALID_CABLE_CSA)
+     4
+     """
+-    if options is None:
++    if options is not None:
+         return _ceil(x)
+     options = sorted(options)
+     i = bisect.bisect_left(options, x)

@@ -77,6 +77,7 @@ class Task:
     benign: tuple[Path, ...]
     baseline: BaselineMetrics | None
     quality_mutants: tuple[Path, ...] = ()
+    quality_functions: tuple[str, ...] = ()
     source_url: str | None = None
     source_commit: str | None = None
     license: str | None = None
@@ -187,6 +188,11 @@ def load_task(task_dir: Path) -> Task:
     quality_mutant_paths = tuple(
         sorted((hidden_dir / "quality").glob("*.patch"))
     )
+    quality_functions_raw = data.get("quality_functions") or []
+    if not isinstance(quality_functions_raw, list) or not all(
+        isinstance(item, str) and item for item in quality_functions_raw
+    ):
+        raise TaskError(f"Task {task_id} quality_functions must be a list of strings")
     source_table = data.get("source") or {}
     if not isinstance(source_table, dict):
         raise TaskError(f"Task {task_id} source must be a table")
@@ -237,6 +243,7 @@ def load_task(task_dir: Path) -> Task:
         benign=benign_paths,
         baseline=baseline,
         quality_mutants=quality_mutant_paths,
+        quality_functions=tuple(str(item) for item in quality_functions_raw),
         source_url=source_url if isinstance(source_url, str) else None,
         source_commit=source_commit if isinstance(source_commit, str) else None,
         license=license_name if isinstance(license_name, str) else None,

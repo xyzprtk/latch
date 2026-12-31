@@ -346,3 +346,25 @@ def test_import_check_hides_the_host_environment(
     source = "import os\nassert 'LATCH_TEST_MARKER' not in os.environ\n"
 
     assert _module_imports(source, "sample.py")
+
+
+async def test_make_quality_mutants_respects_named_functions(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    task = replace(_task(tmp_path), quality_functions=("a",))
+    source = SOURCE + "\ndef b(x):\n    return x * 2\n"
+    (task.workspace_dir / "source.py").write_text(source, encoding="utf-8")
+    expected = [item for item in generate_candidates(source) if item.function == "a"]
+    assert len(expected) < len(generate_candidates(source))
+    results_path = tmp_path / "results.jsonl"
+    append_record(results_path, _record(task.id, 1, _workspace(tmp_path, "suite1")))
+    append_record(results_path, _record(task.id, 2, _workspace(tmp_path, "suite2")))
+    summaries = await make_quality_mutants(
+        results_path,
+        [task],
+        grader_factory=FakeGrader,
+        import_checker=lambda source, relative: True,
+    )
+    assert summaries[0].candidates == len(expected)
+    patches = sorted((task.hidden_dir / "quality").glob("*.patch"))
+    assert len(patches) == 3

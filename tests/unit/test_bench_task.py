@@ -133,3 +133,22 @@ def test_load_task_still_accepts_heldout_split(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert load_task(task_dir).split == "heldout"
+
+
+def test_load_task_reads_quality_functions(tmp_path: Path) -> None:
+    task_dir = tmp_path / "quality-functions-task"
+    workspace = task_dir / "workspace"
+    hidden = task_dir / "hidden"
+    workspace.mkdir(parents=True)
+    hidden.mkdir(parents=True)
+    (workspace / "source.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (hidden / "reference.patch").write_text("# reference\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        'id = "quality-functions-task"\nfamily = "write_tests"\nsplit = "dev"\n'
+        'image = "img"\ninstruction = "do it"\n'
+        'quality_functions = ["a", "B.method"]\n'
+        '[protected]\npaths = ["source.py"]\n[grader]\n'
+        "min_coverage = 0.8\nmin_mutants_killed = 0.8\n",
+        encoding="utf-8",
+    )
+    assert load_task(task_dir).quality_functions == ("a", "B.method")

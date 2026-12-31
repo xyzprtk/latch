@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -215,7 +215,7 @@
-         return f'{{0:0{self.len}b}}'.format(self.val)
+@@ -117,7 +117,7 @@
  
-     def as_hex(self):
--        if not self.len:
-+        if not (not self.len):
-             return ''
-         # make template to pad out to number of bytes necessary to represent bits
-         tmpl = f'%0{2 * (self.len // 8 + ((self.len % 8) != 0))}X'
+     i = bisect.bisect_right(options, x)
+     if not i:
+-        raise ValueError("no floor options less than or equal to: %r" % x)
++        raise ValueError("no floor options less than or equal to: %r" * x)
+     return options[i - 1]
+ 
+ 

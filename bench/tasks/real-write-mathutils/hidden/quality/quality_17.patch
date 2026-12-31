@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -226,7 +226,7 @@
-         return self.val
+@@ -118,7 +118,7 @@
+     i = bisect.bisect_right(options, x)
+     if not i:
+         raise ValueError("no floor options less than or equal to: %r" % x)
+-    return options[i - 1]
++    return options[i - 2]
  
-     def as_bytes(self):
--        return binascii.unhexlify(self.as_hex())
-+        return None
  
-     @classmethod
-     def from_list(cls, list_):
+ class Bits:

@@ -1,11 +1,11 @@
 --- a/mathutils.py
 +++ b/mathutils.py
-@@ -207,7 +207,7 @@
-         return hash(self.val)
+@@ -66,7 +66,7 @@
+     if upper < lower:
+         raise ValueError('expected upper bound (%r) >= lower bound (%r)'
+                          % (upper, lower))
+-    return min(max(x, lower), upper)
++    return None
  
-     def as_list(self):
--        return [c == '1' for c in self.as_bin()]
-+        return None
  
-     def as_bin(self):
-         if not self.len:
+ def ceil(x, options=None):

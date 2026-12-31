@@ -191,6 +191,14 @@ async def make_quality_mutants(
         source_path, relative_path = _source_module(task)
         original = source_path.read_text(encoding="utf-8")
         candidates = generate_candidates(original)
+        if task.quality_functions:
+            allowed = set(task.quality_functions)
+            candidates = [
+                candidate
+                for candidate in candidates
+                if candidate.function in allowed
+                or candidate.function.split(".")[0] in allowed
+            ]
         grader = make_grader(task)
         import_dropped = 0
         never_caught = 0
