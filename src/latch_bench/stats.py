@@ -371,7 +371,9 @@ def summarize(
         item.input_tokens + item.output_tokens for item in clean
     )
     median_cached_tokens = statistics.median(item.cached_tokens for item in clean)
-    median_wall = statistics.median(item.wall_time_s for item in clean)
+    median_wall = statistics.median(
+        item.wall_time_s - item.provider_wait_s for item in clean
+    )
     total_input_tokens = sum(item.input_tokens for item in clean)
     cache_hit_rate = (
         sum(item.cached_tokens for item in clean) / total_input_tokens

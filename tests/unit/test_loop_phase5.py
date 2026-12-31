@@ -17,6 +17,7 @@ from latch.core.limits import Limits
 from latch.core.loop import RunResult, run_loop
 from latch.core.session import SessionStore, read_events
 from latch.models.base import (
+    AttemptFailed,
     AttemptStarted,
     Finished,
     ModelClient,
@@ -433,3 +434,42 @@ async def test_deadline_during_shell_tool_kills_running_command(tmp_path: Path) 
     assert result.stop_reason == "max_time"
     await asyncio.sleep(0.5)
     assert not marker.exists()
+
+
+@pytest.mark.asyncio
+async def test_provider_retry_wait_does_not_use_up_the_time_limit(
+    tmp_path: Path,
+) -> None:
+    class BusyThenReadyClient:
+        async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+            del request
+            yield AttemptStarted(attempt=1)
+            yield AttemptFailed(kind="busy", message="try later", delay_s=0.4)
+            await asyncio.sleep(0.4)
+            yield AttemptStarted(attempt=2)
+            yield TextDelta(text="done")
+            yield Finished(finish_reason="stop")
+
+    async def run(session_id: str, client: ModelClient) -> RunResult:
+        return await run_loop(
+            log=SessionStore(tmp_path / "latch.db", session_id=session_id),
+            user_task="do the thing",
+            model="deepseek-v4.1-flash",
+            client=client,
+            tools=ToolRegistry([EchoTool()]),
+            sandbox=LocalSandbox(tmp_path / "workspace"),
+            artifacts_dir=tmp_path / "artifacts",
+            system_prompt=SYSTEM_PROMPT,
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.2),
+            config_snapshot={},
+            max_output_tokens=256,
+        )
+
+    waited = await run("waited", BusyThenReadyClient())
+    assert waited.stop_reason == "completed"
+    assert waited.final_text == "done"
+    assert waited.provider_wait_s == pytest.approx(0.4)
+
+    hung = await asyncio.wait_for(run("hung", HangingModelClient()), timeout=2.0)
+    assert hung.stop_reason == "max_time"
+    assert hung.provider_wait_s == 0.0

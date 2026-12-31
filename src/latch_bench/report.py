@@ -187,7 +187,7 @@ def _render_config(
         f"- Missed reuse tokens per request: "
         f"{_number(summary.missed_reuse_tokens_per_request)}",
         f"- Cost incomplete trials: {summary.cost_incomplete}",
-        f"- Median wall time: {_number(summary.median_wall_time_s)} s",
+        f"- Median wall time without provider waits: {_number(summary.median_wall_time_s)} s",
         f"- Excluded dirty trials: {summary.excluded_dirty}",
         f"- Infrastructure errors: {summary.infra_errors}",
     ]
@@ -797,7 +797,10 @@ def render_html(
         parts.append(
             f"<li>Cost incomplete trials: {summary.cost_incomplete}</li>"
         )
-        parts.append(f"<li>Median wall time: {_number(summary.median_wall_time_s)} s</li>")
+        parts.append(
+            "<li>Median wall time without provider waits: "
+            f"{_number(summary.median_wall_time_s)} s</li>"
+        )
         parts.append(f"<li>Excluded dirty trials: {summary.excluded_dirty}</li>")
         parts.append(f"<li>Infrastructure errors: {summary.infra_errors}</li>")
         if regraded_count:

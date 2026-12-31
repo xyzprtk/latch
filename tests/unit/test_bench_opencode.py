@@ -5,14 +5,22 @@ import pytest
 
 from latch_bench.opencode_harness import (
     OpenCodeEnvironment,
+    _is_rate_limit_error,
     _is_usage_limit_error,
+    _retry_delay_s,
     _step_request_usage,
 )
 from latch_bench.stats import request_cache_metrics
 
 
 def test_usage_limit_error_detection() -> None:
-    assert _is_usage_limit_error("provider.rate_limit 429 Too Many Requests")
+    busy = "provider.rate-limit Rate limit exceeded. Please try again later."
+    concurrency = "Your workspace has reached the concurrency limit (current limit: 20)"
+    assert not _is_usage_limit_error(busy)
+    assert not _is_usage_limit_error(concurrency)
+    assert _is_rate_limit_error(busy)
+    assert _is_rate_limit_error("HTTP 429")
+    assert not _is_rate_limit_error("provider.transport ECONNREFUSED")
     assert _is_usage_limit_error("OpenCode Go usage limit reached")
     assert _is_usage_limit_error("allowance exhausted")
     assert not _is_usage_limit_error("Model unavailable: opencode-go/muse-ember-1.1")
@@ -92,3 +100,13 @@ def test_opencode_request_tokens_include_cached_tokens() -> None:
     uncached, missed = request_cache_metrics([first, second])
     assert uncached == pytest.approx((3586 + 141) / 2)
     assert missed == pytest.approx(2.0)
+
+
+def test_retry_delay_uses_recorded_event_times() -> None:
+    event = {
+        "type": "retry",
+        "timestamp": 1798757677130,
+        "nextRetryAt": 1798757701130,
+    }
+    assert _retry_delay_s(event) == 24.0
+    assert _retry_delay_s({"type": "retry"}) == 0.0

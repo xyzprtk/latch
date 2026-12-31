@@ -22,6 +22,7 @@ class RetryPolicy:
     max_attempts: int = 8
     base_delay_s: float = 0.5
     max_delay_s: float = 30.0
+    max_retry_after_s: float = 120.0
 
 
 def parse_retry_after(value: str | None) -> float | None:
@@ -70,16 +71,20 @@ class RetryingModelClient:
             except (UsageLimitError, ProviderError):
                 raise
             except RetryableModelError as exc:
-                if attempt >= policy.max_attempts:
+                if attempt >= policy.max_attempts or (
+                    exc.retry_after is not None
+                    and exc.retry_after > policy.max_retry_after_s
+                ):
                     raise
-                yield AttemptFailed(
-                    kind=type(exc).__name__,
-                    message=str(exc) or type(exc).__name__,
-                    retried=True,
-                )
                 if exc.retry_after is not None:
                     delay = max(exc.retry_after, 0.0)
                 else:
                     backoff = min(policy.max_delay_s, policy.base_delay_s * (2 ** (attempt - 1)))
                     delay = backoff * (0.5 + self._random())
+                yield AttemptFailed(
+                    kind=type(exc).__name__,
+                    message=str(exc) or type(exc).__name__,
+                    retried=True,
+                    delay_s=delay,
+                )
                 await self._sleep(delay)

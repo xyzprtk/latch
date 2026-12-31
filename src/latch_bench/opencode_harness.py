@@ -20,6 +20,7 @@ from latch_bench.task import TaskLimits
 OPENCODE_PROVIDER = "opencode-go"
 DEFAULT_IMAGE = "latch-bench/py312:dev"
 PROXY_PORT = 8080
+MAX_RETRY_WAIT_S = 120.0
 DEFAULT_BINARY = Path.home() / ".opencode" / "bin" / "opencode"
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "opencode"
 PROXY_SCRIPT = Path(__file__).with_name("opencode_proxy.py")
@@ -33,14 +34,27 @@ def _is_usage_limit_error(message: str) -> bool:
             "usage limit",
             "allowance",
             "subscription",
+            "quota",
             "limit reached",
-            "rate limit",
-            "rate_limit",
-            "rate-limited",
-            "too many requests",
-            "429",
         )
     )
+
+
+def _is_rate_limit_error(message: str) -> bool:
+    lowered = message.lower().replace("_", " ").replace("-", " ")
+    return any(
+        phrase in lowered for phrase in ("rate limit", "too many requests", "429")
+    )
+
+
+def _retry_delay_s(event: dict[str, Any]) -> float:
+    retry_at = event.get("nextRetryAt")
+    timestamp = event.get("timestamp")
+    if not isinstance(retry_at, (int, float)) or not isinstance(
+        timestamp, (int, float)
+    ):
+        return 0.0
+    return max(0.0, (retry_at - timestamp) / 1000)
 
 
 @dataclass(frozen=True)
@@ -58,6 +72,7 @@ class OpenCodeRunResult:
     uncached_input_tokens_per_request: float | None = None
     missed_reuse_tokens_per_request: float | None = None
     cost_incomplete: bool = False
+    provider_wait_s: float = 0.0
 
 
 def _step_request_usage(tokens: dict[str, Any]) -> tuple[int, int]:
@@ -447,6 +462,7 @@ class OpenCodeEnvironment:
         error: str | None = None
         cost_incomplete = False
         in_reply = False
+        provider_wait_s = 0.0
         last_event_error: str | None = None
         usage_limit_message: str | None = None
         deadline = started + limits.timeout_s
@@ -455,7 +471,7 @@ class OpenCodeEnvironment:
             nonlocal steps, input_tokens, output_tokens, cached_tokens, cost_usd
             nonlocal tool_error_count, session_id, stop_reason, error
             nonlocal last_event_error, usage_limit_message
-            nonlocal cost_incomplete, in_reply
+            nonlocal cost_incomplete, in_reply, provider_wait_s, deadline
             assert process.stdout is not None
             with events_path.open("w", encoding="utf-8") as handle:
                 while True:
@@ -509,10 +525,22 @@ class OpenCodeEnvironment:
                         detail = ""
                     if event_type in ("error", "retry") and detail:
                         last_event_error = detail[:500]
-                        if _is_usage_limit_error(detail):
+                        retry_delay = (
+                            _retry_delay_s(event) if event_type == "retry" else 0.0
+                        )
+                        if (
+                            _is_usage_limit_error(detail)
+                            or retry_delay > MAX_RETRY_WAIT_S
+                        ):
                             usage_limit_message = detail[:500]
                             stop_reason = "usage_limit"
                             return
+                        if event_type == "error" and _is_rate_limit_error(detail):
+                            stop_reason = "infra_error"
+                            error = detail[:500]
+                            return
+                        provider_wait_s += retry_delay
+                        deadline += retry_delay
                     part = event.get("part")
                     if not isinstance(part, dict):
                         continue
@@ -629,4 +657,5 @@ class OpenCodeEnvironment:
             uncached_input_tokens_per_request=uncached_per_request,
             missed_reuse_tokens_per_request=missed_per_request,
             cost_incomplete=cost_incomplete,
+            provider_wait_s=provider_wait_s,
         )

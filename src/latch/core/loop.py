@@ -6,6 +6,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +95,7 @@ class RunResult:
     cost_usd: float
     duration_ms: int
     cost_incomplete: bool = False
+    provider_wait_s: float = 0.0
 
 
 @dataclass
@@ -177,6 +179,7 @@ async def _summarize_history(
     session_id: str,
     max_output_tokens: int | None,
     reasoning_effort: str | None = None,
+    on_provider_wait: Callable[[float], None],
 ) -> _SummaryOutcome:
     request = build_summary_request(
         model=model,
@@ -197,6 +200,8 @@ async def _summarize_history(
                 usage = None
                 reported_cost = None
                 finish_reason = None
+            elif isinstance(event, AttemptFailed):
+                on_provider_wait(event.delay_s)
             elif isinstance(event, TextDelta):
                 text_parts.append(event.text)
             elif isinstance(event, UsageReported):
@@ -353,7 +358,13 @@ async def run_loop(
     budget = BudgetState(started_at=started_at)
 
     def remaining_time() -> float:
-        return limits.max_time_s - (clock() - started_at)
+        return limits.max_time_s - (clock() - budget.started_at)
+
+    def pause_deadline(deadline: asyncio.Timeout, delay_s: float) -> None:
+        budget.started_at += delay_s
+        when = deadline.when()
+        if when is not None:
+            deadline.reschedule(when + delay_s)
 
     stop_reason: StopReason = "completed"
     final_text = ""
@@ -443,7 +454,7 @@ async def run_loop(
                     stop_reason = "max_time"
                     break
                 try:
-                    async with asyncio.timeout(remaining):
+                    async with asyncio.timeout(remaining) as deadline:
                         summary_outcome = await _summarize_history(
                             client=client,
                             model=model,
@@ -451,6 +462,7 @@ async def run_loop(
                             session_id=log.session_id,
                             max_output_tokens=max_output_tokens,
                             reasoning_effort=reasoning_effort,
+                            on_provider_wait=partial(pause_deadline, deadline),
                         )
                 except TimeoutError:
                     log.emit(
@@ -556,7 +568,7 @@ async def run_loop(
         context_recovery_continue = False
 
         try:
-            async with asyncio.timeout(remaining_time()):
+            async with asyncio.timeout(remaining_time()) as deadline:
                 async for event in client.complete(request):
                     if isinstance(event, AttemptStarted):
                         attempt = event.attempt
@@ -581,6 +593,7 @@ async def run_loop(
                             attempt=1,
                         )
                     if isinstance(event, AttemptFailed):
+                        pause_deadline(deadline, event.delay_s)
                         log.emit(
                             ErrorEvent,
                             kind=event.kind,
@@ -972,6 +985,7 @@ async def run_loop(
             break
 
     duration_ms = int(max(0.0, (clock() - started_at) * 1000))
+    provider_wait_s = budget.started_at - started_at
     log.emit(
         SessionFinishedEvent,
         stop_reason=stop_reason,
@@ -982,6 +996,7 @@ async def run_loop(
         cost_usd=budget.cost_usd,
         duration_ms=duration_ms,
         cost_incomplete=cost_incomplete,
+        provider_wait_s=provider_wait_s,
     )
     run_result = RunResult(
         session_id=log.session_id,
@@ -995,6 +1010,7 @@ async def run_loop(
         cost_usd=budget.cost_usd,
         duration_ms=duration_ms,
         cost_incomplete=cost_incomplete,
+        provider_wait_s=provider_wait_s,
     )
     if pending_error is not None:
         raise pending_error

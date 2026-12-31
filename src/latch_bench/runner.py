@@ -129,6 +129,7 @@ class TrialRecord(BaseModel):
     missed_reuse_tokens_per_request: float | None = None
     cost_usd: float = 0.0
     wall_time_s: float = 0.0
+    provider_wait_s: float = 0.0
     cost_incomplete: bool = False
     tool_error_count: int = 0
     session_id: str | None = None
@@ -160,6 +161,7 @@ class _RunTotals:
     uncached_input_tokens_per_request: float | None = None
     missed_reuse_tokens_per_request: float | None = None
     cost_incomplete: bool = False
+    provider_wait_s: float = 0.0
 
 
 def load_records(results_path: Path) -> list[TrialRecord]:
@@ -414,6 +416,7 @@ class EvalRunner:
             cost_usd=totals.cost_usd,
             wall_time_s=totals.wall_time_s,
             cost_incomplete=totals.cost_incomplete,
+            provider_wait_s=totals.provider_wait_s,
             tool_error_count=tool_error_count,
             session_id=session_id,
             database_path=database_path,
@@ -488,6 +491,7 @@ class EvalRunner:
                 uncached_input_tokens_per_request=uncached_per_request,
                 missed_reuse_tokens_per_request=missed_per_request,
                 cost_incomplete=existing_finished.cost_incomplete,
+                provider_wait_s=existing_finished.provider_wait_s,
             )
             tool_errors = sum(
                 1
@@ -600,6 +604,7 @@ class EvalRunner:
             uncached_input_tokens_per_request=uncached_per_request,
             missed_reuse_tokens_per_request=missed_per_request,
             cost_incomplete=result.cost_incomplete,
+            provider_wait_s=result.provider_wait_s,
         )
         if result.stop_reason == "infra_error":
             return self._build_record(
@@ -685,6 +690,7 @@ class EvalRunner:
             ),
             missed_reuse_tokens_per_request=result.missed_reuse_tokens_per_request,
             cost_incomplete=result.cost_incomplete,
+            provider_wait_s=result.provider_wait_s,
         )
         if result.stop_reason == "infra_error":
             return self._build_record(
