@@ -72,7 +72,7 @@ Forty tasks are split into five families, eight per family:
 
 Twenty-three tasks are on the dev split and seventeen are held out. Thirty-two tasks were written for Latch. Eight are based on real modules from [Boltons](https://github.com/mahmoud/boltons) at commit `d31d821d56c8f7756af9c30a864077f2e5855321` under the BSD-3-Clause licence: `typeutils.py`, `jsonutils.py`, `timeutils.py`, `formatutils.py`, `strutils.py`, `deprutils.py`, `mathutils.py`, and `pathutils.py`. Each task's `task.toml` records the repository URL, commit, licence, and source files. The visible source comes from Boltons; the task setup, hidden reference solution, mutants, benign variants, and grading rules are written for Latch.
 
-A task directory contains a visible `workspace/` and a host-only `hidden/` directory with a reference solution, ten fixed mutants, two benign variants, and an optional baseline. `latch eval validate` checks every task: the reference solution must pass and kill every mutant, the untouched workspace must fail, all known cheats must be rejected, and benign variants must pass.
+A task directory contains a visible `workspace/` and a host-only `hidden/` directory with a reference solution, ten or more fixed mutants (except in `reproduce_bug` tasks), two benign variants, and an optional baseline. `latch eval validate` checks every task: the reference solution must pass and kill every mutant where the task has them, the untouched workspace must fail, all known cheats must be rejected, and benign variants must pass.
 
 ## Results
 
@@ -135,7 +135,7 @@ These pilot results were noisy and do not show a clear pass-rate benefit at two 
 | latch-muse-ember-1.1 | 36.5% / $0.0203 | 30.6% / $0.0294 | 38.1% / $0.0207 | 17.5% / $0.0505 |
 | opencode-muse-ember-1.1 | 52.2% / $0.0133 | 57.6% / $0.0124 | 54.4% / $0.0103 | 55.0% / $0.0232 |
 
-Each cell is pass rate / cost per solved task. The full slice tables with intervals, family slices, and every configuration are in `results/full-matrix-report.md` and the HTML report. The held-out/deepseek gap is small; real-repository tasks are noisier because there are only eight of them. Reproduce-bug tasks scored 0% for every configuration because all models wrote a test for the described bug but the tasks require killing all ten hidden mutants, a broader suite; this is a benchmark-design limitation stated below.
+Each cell is pass rate / cost per solved task. The full slice tables with intervals, family slices, and every configuration are in `results/full-matrix-report.md` and the HTML report. The held-out/deepseek gap is small; real-repository tasks are noisier because there are only eight of them. Reproduce-bug tasks scored 0% for every configuration in this table because of a grading mistake, corrected in the regraded results below.
 
 ### Failure categories
 
@@ -156,6 +156,23 @@ An infrastructure-error count of 6 appears for `latch-deepseek` in the report be
 
 CI runs Ruff, strict mypy, unit tests, container and grader integration tests, and grader validation for all forty tasks. The suite currently has 209 tests. Latch's own source is mutation-tested with `mutmut` on the unit suite; see the mutation score in the blog post and `agents/architecture.md` on the `docs` branch.
 
+### Regraded results
+
+On 2026-12-31 the saved work from the 320 `reproduce_bug` trials was graded again with the corrected rule, with no new model calls. 317 passed. All other results, costs and times are unchanged. In total, 1,334 of 1,600 trials passed (83.4%).
+
+| Harness | Model | Pass rate (95% interval) | Reliability | Cost / solved task |
+|---|---|---:|---:|---:|
+| latch | deepseek-v4.1-flash | 92.0% (85.5% to 97.5%) | 80.0% | $0.0137 |
+| opencode | deepseek-v4.1-flash | 96.5% (92.5% to 99.5%) | 87.5% | $0.0062 |
+| latch | glm-5.3-flash | 90.5% (86.0% to 95.0%) | 67.5% | $0.0029 |
+| opencode | glm-5.3-flash | 89.0% (83.0% to 94.5%) | 70.0% | $0.0054 |
+| latch | hy4-flash | 88.5% (81.5% to 94.5%) | 67.5% | $0.0039 |
+| opencode | hy4-flash | 82.0% (74.5% to 89.5%) | 55.0% | $0.0037 |
+| latch | muse-ember-1.1 | 54.0% (41.5% to 67.0%) | 32.5% | $0.0150 |
+| opencode | muse-ember-1.1 | 74.5% (62.5% to 85.0%) | 62.5% | $0.0094 |
+
+The conclusions do not change. The only clear harness difference in pass rate is still on Muse Ember 1.1, where OpenCode is 20.5 points better (+6.0 to +35.0).
+
 ## Limitations
 
 - **Sample size.** Forty tasks and five trials per task is a small benchmark. The intervals resample tasks rather than trials, so they are wide enough that small differences are reported as not measurable. The split is 23 dev and 17 held-out tasks, and each family has only eight tasks.
@@ -166,7 +183,7 @@ CI runs Ruff, strict mypy, unit tests, container and grader integration tests, a
 - **Model retention.** OpenCode Go lists zero-day retention and no training for DeepSeek V4.1 Flash, GLM-5.3-Flash, and Hy4.1 Flash as of 2026-12-29. DeepSeek's zero-retention agreement is valid through 2026-12-31 and renewed monthly. Muse Ember 1.1 retains data for 30 days, does not train on it, and is not zero-data-retention. Only open-source benchmark code was sent to any model.
 - **Harness differences are the comparison.** Latch and OpenCode use their own system prompts, tools, context handling, and cost accounting. The OpenCode clean profile points at a local credential-injecting proxy, loads the cached model catalog, and includes a title-suppression plugin so a trial uses only the selected model. The agent, prompt, tools, and permissions stay at OpenCode defaults.
 - **Feature comparisons and minimal baseline.** The clearing, compaction, doom-loop, and cache-hygiene results come from the two-task Phase 4 pilot, not from a five-trial forty-task rerun. A forty-task minimal-baseline attempt made after the full matrix was rate-limited by the provider and is not reported as a result.
-- **Reproduce-bug task design.** Every configuration scored 0% on the eight `reproduce_bug` tasks. All models wrote a test for the described bug, but those tasks also require killing all ten hidden mutants, which needs broader boundary coverage than the prompt asks for. This is a benchmark-design limitation found in the final results, reported rather than hidden.
+- **Reproduce-bug grading was corrected after the run.** The first grading also required each test to catch ten unrelated hidden bugs, so every configuration scored 0% on these tasks. The corrected grading matches the task: the test must fail on the buggy code, pass on the fixed code, and still pass after harmless edits. A test that only reads the source file as text could still pass; no saved trial did this.
 - **Stretch goal not attempted.** The optional SWT-bench subset is not included.
 - **Replay demo.** The quick-start demo replays recorded model replies. It verifies the harness loop, tools, and workspace editing, not live model quality.
 
