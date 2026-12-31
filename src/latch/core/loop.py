@@ -651,7 +651,12 @@ async def run_loop(
         budget.cached_tokens += usage.cached_tokens
         budget.cost_usd += cost
 
-        if state.finish_reason == "length":
+        cut_off = state.finish_reason == "length" or (
+            max_output_tokens is not None
+            and usage.output_tokens >= max_output_tokens
+            and any(call.arguments is None for call in tool_calls)
+        )
+        if cut_off:
             log.emit(
                 ModelResponseEvent,
                 text=assistant_content,

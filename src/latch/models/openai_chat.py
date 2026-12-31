@@ -65,6 +65,14 @@ def _tool_to_wire(tool: ToolDefinition) -> dict[str, Any]:
     }
 
 
+def _wire_arguments(raw_arguments: str) -> str:
+    try:
+        parsed = json.loads(raw_arguments)
+    except json.JSONDecodeError:
+        return "{}"
+    return raw_arguments if isinstance(parsed, dict) else "{}"
+
+
 def _message_to_wire(message: Message) -> dict[str, Any]:
     if isinstance(message, (SystemMessage, UserMessage)):
         return {"role": message.role, "content": message.content}
@@ -75,7 +83,10 @@ def _message_to_wire(message: Message) -> dict[str, Any]:
                 {
                     "id": call.id,
                     "type": "function",
-                    "function": {"name": call.name, "arguments": call.raw_arguments},
+                    "function": {
+                        "name": call.name,
+                        "arguments": _wire_arguments(call.raw_arguments),
+                    },
                 }
                 for call in message.tool_calls
             ]

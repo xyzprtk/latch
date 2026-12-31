@@ -1404,3 +1404,62 @@ async def test_small_window_caps_reply_limit_and_uses_it_for_input_room(
     assert result.stop_reason == "completed"
     assert scripted.requests[0].max_output_tokens == 2250
     assert not any(isinstance(event, ErrorEvent) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_broken_tool_call_at_reply_limit_is_discarded(tmp_path: Path) -> None:
+    bad_call = ToolCall(id="c1", name="echo", arguments=None, raw_arguments="{bad")
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                text="partial",
+                tool_calls=[bad_call],
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=20, output_tokens=256),
+            ),
+            ScriptedReply(text="complete"),
+        ],
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "complete"
+    responses = [event for event in events if isinstance(event, ModelResponseEvent)]
+    assert responses[0].finish_reason == "length"
+    assert responses[0].tool_calls == []
+    assert not any(isinstance(event, ToolStartedEvent) for event in events)
+    notes = [
+        event
+        for event in events
+        if isinstance(event, UserMessageEvent) and event.origin == "harness"
+    ]
+    assert notes and notes[0].text == TRUNCATED_REPLY_NOTE
+    assert scripted.requests[1].messages[-1].content == TRUNCATED_REPLY_NOTE
+
+
+@pytest.mark.asyncio
+async def test_broken_tool_call_below_reply_limit_keeps_error_result(tmp_path: Path) -> None:
+    bad_call = ToolCall(id="c1", name="echo", arguments=None, raw_arguments="{bad")
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[bad_call],
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=20, output_tokens=255),
+            ),
+            ScriptedReply(text="done"),
+        ],
+    )
+    assert result.stop_reason == "completed"
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert len(finished) == 1
+    assert finished[0].is_error is True
+    assert "Invalid JSON" in finished[0].result
+    assert len(finished[0].result) < 200
+    assistant = scripted.requests[1].messages[2]
+    assert isinstance(assistant, AssistantMessage)
+    assert assistant.tool_calls[0].raw_arguments == "{bad"
+    assert not any(
+        isinstance(event, ErrorEvent) and event.kind == "missing_finish_reason"
+        for event in events
+    )

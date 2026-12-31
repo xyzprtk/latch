@@ -3,6 +3,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+RAW_ARGUMENTS_QUOTE_LIMIT = 80
+
 
 class ToolDefinition(BaseModel):
     name: str
@@ -48,6 +50,10 @@ type Message = Annotated[
 ]
 
 
+def _quoted_arguments(raw_arguments: str) -> str:
+    return repr(raw_arguments[:RAW_ARGUMENTS_QUOTE_LIMIT])
+
+
 def validate_tool_args[TModel: BaseModel](
     raw_arguments: str, input_model: type[TModel]
 ) -> TModel:
@@ -55,11 +61,13 @@ def validate_tool_args[TModel: BaseModel](
         parsed = json.loads(raw_arguments)
     except json.JSONDecodeError as exc:
         raise ValueError(
-            f"Invalid JSON arguments: {exc.msg}. Raw arguments: {raw_arguments!r}"
+            f"Invalid JSON arguments: {exc.msg}. "
+            f"Raw arguments: {_quoted_arguments(raw_arguments)}"
         ) from exc
     if not isinstance(parsed, dict):
         raise ValueError(
-            f"Tool arguments must be a JSON object. Raw arguments: {raw_arguments!r}"
+            "Tool arguments must be a JSON object. "
+            f"Raw arguments: {_quoted_arguments(raw_arguments)}"
         )
     try:
         return input_model.model_validate(parsed)
