@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from latch_bench.runner import TrialRecord
 
+from latch_bench.task import QUALITY_FAMILIES
+
 
 @dataclass(frozen=True)
 class TaskSummary:
@@ -361,4 +363,239 @@ def summarize(
         per_task=tuple(task_rows),
         excluded_dirty=len(dirty),
         infra_errors=infra_errors,
+    )
+
+
+@dataclass(frozen=True)
+class QualitySliceSummary:
+    scope: str
+    task_count: int
+    strength_tasks: int
+    strength_mean: float | None
+    strength_median: float | None
+    redundancy_tasks: int
+    redundancy_mean: float | None
+    redundancy_median: float | None
+    test_count_tasks: int
+    test_count_mean: float | None
+    test_count_median: float | None
+    uninformative: int
+    unscored_passing: int
+
+
+@dataclass(frozen=True)
+class PairedDifference:
+    tasks: int
+    mean_difference: float
+    ci_low: float
+    ci_high: float
+    is_real: bool
+
+
+@dataclass(frozen=True)
+class QualityPairedComparison:
+    strength: PairedDifference | None
+    redundancy: PairedDifference | None
+    test_count: PairedDifference | None
+
+
+def _task_strength_means(records: Sequence[TrialRecord]) -> dict[str, float]:
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for record in records:
+        if record.passed is True:
+            if record.quality is None:
+                continue
+            value = record.quality.get("strength")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                grouped[record.task_id].append(float(value))
+        elif record.passed is False:
+            grouped[record.task_id].append(0.0)
+    return {
+        task_id: sum(values) / len(values)
+        for task_id, values in sorted(grouped.items())
+        if values
+    }
+
+
+def _task_metric_means(
+    records: Sequence[TrialRecord], key: str
+) -> dict[str, float]:
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for record in records:
+        if record.passed is not True or record.quality is None:
+            continue
+        value = record.quality.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            grouped[record.task_id].append(float(value))
+    return {
+        task_id: sum(values) / len(values)
+        for task_id, values in sorted(grouped.items())
+        if values
+    }
+
+
+def _mean_and_median(
+    task_means: dict[str, float],
+) -> tuple[int, float | None, float | None]:
+    if not task_means:
+        return 0, None, None
+    values = list(task_means.values())
+    return (
+        len(values),
+        sum(values) / len(values),
+        float(statistics.median(values)),
+    )
+
+
+def _quality_slice(
+    scope: str, records: Sequence[TrialRecord]
+) -> QualitySliceSummary:
+    strength_tasks, strength_mean, strength_median = _mean_and_median(
+        _task_strength_means(records)
+    )
+    redundancy_tasks, redundancy_mean, redundancy_median = _mean_and_median(
+        _task_metric_means(records, "redundancy")
+    )
+    test_count_tasks, test_count_mean, test_count_median = _mean_and_median(
+        _task_metric_means(records, "test_count")
+    )
+    uninformative = 0
+    unscored_passing = 0
+    for record in records:
+        if record.passed is not True:
+            continue
+        if record.quality is None:
+            unscored_passing += 1
+            continue
+        value = record.quality.get("uninformative", 0)
+        if isinstance(value, int) and not isinstance(value, bool):
+            uninformative += value
+    return QualitySliceSummary(
+        scope=scope,
+        task_count=len({record.task_id for record in records}),
+        strength_tasks=strength_tasks,
+        strength_mean=strength_mean,
+        strength_median=strength_median,
+        redundancy_tasks=redundancy_tasks,
+        redundancy_mean=redundancy_mean,
+        redundancy_median=redundancy_median,
+        test_count_tasks=test_count_tasks,
+        test_count_mean=test_count_mean,
+        test_count_median=test_count_median,
+        uninformative=uninformative,
+        unscored_passing=unscored_passing,
+    )
+
+
+def quality_slices(
+    records: Sequence[TrialRecord], configuration: str
+) -> tuple[QualitySliceSummary, ...]:
+    clean = [
+        record
+        for record in records
+        if record.configuration == configuration
+        and record.status == "complete"
+        and not record.uncommitted
+        and record.family in QUALITY_FAMILIES
+    ]
+    if not clean:
+        return ()
+    result = [_quality_slice("all", clean)]
+    for family in QUALITY_FAMILIES:
+        family_records = [
+            record for record in clean if record.family == family
+        ]
+        if family_records:
+            result.append(_quality_slice(family, family_records))
+    return tuple(result)
+
+
+def _paired_difference(
+    differences: Sequence[float],
+    *,
+    confidence: float = 0.95,
+    resamples: int = 2000,
+    seed: int = 0,
+) -> PairedDifference | None:
+    if not differences:
+        return None
+    mean_difference = sum(differences) / len(differences)
+    rng = random.Random(seed)
+    means: list[float] = []
+    for _ in range(resamples):
+        total = 0.0
+        for _ in range(len(differences)):
+            total += differences[rng.randrange(len(differences))]
+        means.append(total / len(differences))
+    means.sort()
+    alpha = (1.0 - confidence) / 2.0
+    low = _percentile(means, alpha)
+    high = _percentile(means, 1.0 - alpha)
+    return PairedDifference(
+        tasks=len(differences),
+        mean_difference=mean_difference,
+        ci_low=low,
+        ci_high=high,
+        is_real=low > 0.0 or high < 0.0,
+    )
+
+
+def quality_paired_comparison(
+    records_a: Sequence[TrialRecord],
+    records_b: Sequence[TrialRecord],
+) -> QualityPairedComparison | None:
+    clean_a = [
+        record
+        for record in records_a
+        if record.status == "complete"
+        and not record.uncommitted
+        and record.family in QUALITY_FAMILIES
+    ]
+    clean_b = [
+        record
+        for record in records_b
+        if record.status == "complete"
+        and not record.uncommitted
+        and record.family in QUALITY_FAMILIES
+    ]
+    strength_a = _task_strength_means(clean_a)
+    strength_b = _task_strength_means(clean_b)
+    common_strength = sorted(set(strength_a) & set(strength_b))
+    strength_difference = _paired_difference(
+        [strength_b[task_id] - strength_a[task_id] for task_id in common_strength]
+    )
+    solved_a = {record.task_id for record in clean_a if record.passed is True}
+    solved_b = {record.task_id for record in clean_b if record.passed is True}
+    redundancy_a = _task_metric_means(clean_a, "redundancy")
+    redundancy_b = _task_metric_means(clean_b, "redundancy")
+    redundancy_tasks = sorted(
+        set(redundancy_a) & set(redundancy_b) & solved_a & solved_b
+    )
+    redundancy_difference = _paired_difference(
+        [
+            redundancy_b[task_id] - redundancy_a[task_id]
+            for task_id in redundancy_tasks
+        ]
+    )
+    test_count_a = _task_metric_means(clean_a, "test_count")
+    test_count_b = _task_metric_means(clean_b, "test_count")
+    test_count_tasks = sorted(
+        set(test_count_a) & set(test_count_b) & solved_a & solved_b
+    )
+    test_count_difference = _paired_difference(
+        [
+            test_count_b[task_id] - test_count_a[task_id]
+            for task_id in test_count_tasks
+        ]
+    )
+    if (
+        strength_difference is None
+        and redundancy_difference is None
+        and test_count_difference is None
+    ):
+        return None
+    return QualityPairedComparison(
+        strength=strength_difference,
+        redundancy=redundancy_difference,
+        test_count=test_count_difference,
     )
