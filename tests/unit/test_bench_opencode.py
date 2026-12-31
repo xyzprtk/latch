@@ -1,7 +1,14 @@
 import json
 from pathlib import Path
 
-from latch_bench.opencode_harness import OpenCodeEnvironment, _is_usage_limit_error
+import pytest
+
+from latch_bench.opencode_harness import (
+    OpenCodeEnvironment,
+    _is_usage_limit_error,
+    _step_request_usage,
+)
+from latch_bench.stats import request_cache_metrics
 
 
 def test_usage_limit_error_detection() -> None:
@@ -71,3 +78,17 @@ def test_prepare_home_without_models_cache_keeps_provider_only(tmp_path: Path) -
         (home / "config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8")
     )
     assert "models" not in config["providers"]["opencode-go"]
+
+
+def test_opencode_request_tokens_include_cached_tokens() -> None:
+    first = _step_request_usage({"input": 3586, "cache": {"read": 2816, "write": 0}})
+    second = _step_request_usage({"input": 141, "cache": {"read": 6400, "write": 0}})
+    assert first == (6402, 2816)
+    assert second == (6541, 6400)
+    assert _step_request_usage({"input": 100, "cache": {"read": 20, "write": 5}}) == (
+        125,
+        20,
+    )
+    uncached, missed = request_cache_metrics([first, second])
+    assert uncached == pytest.approx((3586 + 141) / 2)
+    assert missed == pytest.approx(2.0)

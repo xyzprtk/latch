@@ -39,6 +39,9 @@ class ConfigSummary:
     median_tokens: float | None
     median_cached_tokens: float | None
     median_wall_time_s: float | None
+    cache_hit_rate: float | None
+    uncached_input_tokens_per_request: float | None
+    missed_reuse_tokens_per_request: float | None
     failure_categories: dict[str, int]
     stop_reasons: dict[str, int]
     per_task: tuple[TaskSummary, ...]
@@ -70,6 +73,26 @@ class PairedComparison:
     cost_ci_low: float
     cost_ci_high: float
     cost_is_real: bool
+
+
+def request_cache_metrics(
+    requests: Sequence[tuple[int, int]],
+) -> tuple[float | None, float | None]:
+    if not requests:
+        return None, None
+    uncached_total = sum(
+        input_tokens - cached_tokens for input_tokens, cached_tokens in requests
+    )
+    uncached = uncached_total / len(requests)
+    missed_values = [
+        max(0, min(previous_input, current_input) - current_cached)
+        for (previous_input, _previous_cached), (
+            current_input,
+            current_cached,
+        ) in zip(requests, requests[1:], strict=False)
+    ]
+    missed = sum(missed_values) / len(missed_values) if missed_values else None
+    return float(uncached), missed
 
 
 def _percentile(sorted_values: Sequence[float], fraction: float) -> float:
@@ -287,6 +310,9 @@ def summarize(
             median_tokens=None,
             median_cached_tokens=None,
             median_wall_time_s=None,
+            cache_hit_rate=None,
+            uncached_input_tokens_per_request=None,
+            missed_reuse_tokens_per_request=None,
             failure_categories={},
             stop_reasons={},
             per_task=(),
@@ -344,6 +370,26 @@ def summarize(
     )
     median_cached_tokens = statistics.median(item.cached_tokens for item in clean)
     median_wall = statistics.median(item.wall_time_s for item in clean)
+    total_input_tokens = sum(item.input_tokens for item in clean)
+    cache_hit_rate = (
+        sum(item.cached_tokens for item in clean) / total_input_tokens
+        if total_input_tokens
+        else None
+    )
+    uncached_values = [
+        item.uncached_input_tokens_per_request
+        for item in clean
+        if item.uncached_input_tokens_per_request is not None
+    ]
+    missed_values = [
+        item.missed_reuse_tokens_per_request
+        for item in clean
+        if item.missed_reuse_tokens_per_request is not None
+    ]
+    uncached_mean = (
+        sum(uncached_values) / len(uncached_values) if uncached_values else None
+    )
+    missed_mean = sum(missed_values) / len(missed_values) if missed_values else None
     return ConfigSummary(
         configuration=configuration,
         task_count=len(task_rows),
@@ -358,6 +404,9 @@ def summarize(
         median_tokens=float(median_tokens),
         median_cached_tokens=float(median_cached_tokens),
         median_wall_time_s=float(median_wall),
+        cache_hit_rate=cache_hit_rate,
+        uncached_input_tokens_per_request=uncached_mean,
+        missed_reuse_tokens_per_request=missed_mean,
         failure_categories=dict(sorted(failure_categories.items())),
         stop_reasons=dict(sorted(stop_reasons.items())),
         per_task=tuple(task_rows),

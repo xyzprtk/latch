@@ -27,6 +27,9 @@ def _record(
     family: str = "write_tests",
     split: str = "dev",
     task_source: str = "project",
+    cached_tokens: int = 0,
+    uncached_per_request: float | None = None,
+    missed_per_request: float | None = None,
 ) -> TrialRecord:
     return TrialRecord(
         task_id=task_id,
@@ -45,7 +48,9 @@ def _record(
         steps=steps,
         input_tokens=tokens,
         output_tokens=0,
-        cached_tokens=0,
+        cached_tokens=cached_tokens,
+        uncached_input_tokens_per_request=uncached_per_request,
+        missed_reuse_tokens_per_request=missed_per_request,
         cost_usd=cost,
         wall_time_s=wall,
         error="boom" if status == "infra_error" else None,
@@ -339,3 +344,52 @@ def test_report_adds_harness_and_model_planned_comparisons() -> None:
     html = render_html(records, configurations=configs, pilot=False)
     assert "Planned comparisons" in html
     assert "OpenCode vs Latch: deepseek-v4.1-flash" in html
+
+
+def test_cache_metrics_hand_worked_example() -> None:
+    from latch_bench.stats import request_cache_metrics
+
+    requests = [(1000, 0), (1200, 700), (1100, 800)]
+    uncached, missed = request_cache_metrics(requests)
+    assert uncached == (1000 + 500 + 300) / 3
+    assert missed == (300 + 300) / 2
+    assert request_cache_metrics([(100, 0), (120, 100)]) == (60.0, 0.0)
+    assert request_cache_metrics([(100, 20)]) == (80.0, None)
+    assert request_cache_metrics([]) == (None, None)
+
+
+def test_summary_and_reports_show_cache_measures_next_to_hit_rate() -> None:
+    from latch_bench.report import render_html
+
+    records = [
+        _record(
+            "t1",
+            1,
+            True,
+            tokens=1000,
+            cached_tokens=500,
+            uncached_per_request=200.0,
+            missed_per_request=50.0,
+        ),
+        _record(
+            "t2",
+            1,
+            True,
+            tokens=1000,
+            cached_tokens=500,
+            uncached_per_request=400.0,
+            missed_per_request=150.0,
+        ),
+    ]
+    summary = summarize(records, configuration="full")
+    assert summary.cache_hit_rate == 0.5
+    assert summary.uncached_input_tokens_per_request == 300.0
+    assert summary.missed_reuse_tokens_per_request == 100.0
+    markdown = render_markdown(records, configurations=["full"])
+    assert "Cache hit rate: 50.0%" in markdown
+    assert "Uncached input tokens per request: 300.0" in markdown
+    assert "Missed reuse tokens per request: 100.0" in markdown
+    html = render_html(records, configurations=["full"])
+    assert "Cache hit rate: 50.0%" in html
+    assert "Uncached input tokens per request: 300.0" in html
+    assert "Missed reuse tokens per request: 100.0" in html

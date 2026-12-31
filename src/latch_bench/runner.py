@@ -21,6 +21,9 @@ from latch.config import (
 from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.core.events import (
+    ContextEditedEvent,
+    Event,
+    ModelResponseEvent,
     SessionFinishedEvent,
     SessionStartedEvent,
     ToolFinishedEvent,
@@ -49,6 +52,7 @@ from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import Fingerprint, compute_fingerprint
 from latch_bench.grader import Grader, GradeResult
 from latch_bench.opencode_harness import OpenCodeEnvironment, opencode_version
+from latch_bench.stats import request_cache_metrics
 from latch_bench.task import Task, bench_instruction
 
 MINIMAL_PROMPT = (
@@ -120,6 +124,8 @@ class TrialRecord(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
+    uncached_input_tokens_per_request: float | None = None
+    missed_reuse_tokens_per_request: float | None = None
     cost_usd: float = 0.0
     wall_time_s: float = 0.0
     tool_error_count: int = 0
@@ -149,6 +155,8 @@ class _RunTotals:
     cached_tokens: int
     cost_usd: float
     wall_time_s: float
+    uncached_input_tokens_per_request: float | None = None
+    missed_reuse_tokens_per_request: float | None = None
 
 
 def load_records(results_path: Path) -> list[TrialRecord]:
@@ -182,6 +190,20 @@ def map_stop_reason(stop_reason: str) -> str:
     if stop_reason == "max_time":
         return "timeout"
     return stop_reason
+
+
+def _latch_request_cache_metrics(
+    events: list[Event],
+) -> tuple[float | None, float | None]:
+    requests: list[tuple[int, int]] = []
+    for event in events:
+        if isinstance(event, ModelResponseEvent) or (
+            isinstance(event, ContextEditedEvent)
+            and event.action == "compacted"
+            and event.input_tokens > 0
+        ):
+            requests.append((event.input_tokens, event.cached_tokens))
+    return request_cache_metrics(requests)
 
 
 def _full_tools() -> list[Tool]:
@@ -380,6 +402,12 @@ class EvalRunner:
             input_tokens=totals.input_tokens,
             output_tokens=totals.output_tokens,
             cached_tokens=totals.cached_tokens,
+            uncached_input_tokens_per_request=(
+                totals.uncached_input_tokens_per_request
+            ),
+            missed_reuse_tokens_per_request=(
+                totals.missed_reuse_tokens_per_request
+            ),
             cost_usd=totals.cost_usd,
             wall_time_s=totals.wall_time_s,
             tool_error_count=tool_error_count,
@@ -441,6 +469,10 @@ class EvalRunner:
         store = SessionStore(self.state_dir / "latch.db", session_id=session_id)
         existing_finished = self._existing_finished(store)
         if existing_finished is not None:
+            existing_events = store.events()
+            uncached_per_request, missed_per_request = _latch_request_cache_metrics(
+                existing_events
+            )
             totals = _RunTotals(
                 stop_reason=existing_finished.stop_reason,
                 steps=existing_finished.steps,
@@ -449,10 +481,12 @@ class EvalRunner:
                 cached_tokens=existing_finished.cached_tokens,
                 cost_usd=existing_finished.cost_usd,
                 wall_time_s=max(existing_finished.duration_ms / 1000.0, 0.0),
+                uncached_input_tokens_per_request=uncached_per_request,
+                missed_reuse_tokens_per_request=missed_per_request,
             )
             tool_errors = sum(
                 1
-                for event in store.events()
+                for event in existing_events
                 if isinstance(event, ToolFinishedEvent) and event.is_error
             )
             grade = await self._grade_workspace(plan, paths.workspace)
@@ -549,6 +583,7 @@ class EvalRunner:
             for event in events
             if isinstance(event, ToolFinishedEvent) and event.is_error
         )
+        uncached_per_request, missed_per_request = _latch_request_cache_metrics(events)
         totals = _RunTotals(
             stop_reason=result.stop_reason,
             steps=result.steps,
@@ -557,6 +592,8 @@ class EvalRunner:
             cached_tokens=result.cached_tokens,
             cost_usd=result.cost_usd,
             wall_time_s=time.monotonic() - started,
+            uncached_input_tokens_per_request=uncached_per_request,
+            missed_reuse_tokens_per_request=missed_per_request,
         )
         if result.stop_reason == "infra_error":
             return self._build_record(
@@ -637,6 +674,10 @@ class EvalRunner:
             cached_tokens=result.cached_tokens,
             cost_usd=result.cost_usd,
             wall_time_s=result.wall_time_s or max(time.monotonic() - started, 0.0),
+            uncached_input_tokens_per_request=(
+                result.uncached_input_tokens_per_request
+            ),
+            missed_reuse_tokens_per_request=result.missed_reuse_tokens_per_request,
         )
         if result.stop_reason == "infra_error":
             return self._build_record(

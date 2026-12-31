@@ -10,9 +10,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from latch.models.base import TokenUsage, UsageLimitError
 from latch.models.pricing import calculate_cost_usd
+from latch_bench.stats import request_cache_metrics
 from latch_bench.task import TaskLimits
 
 OPENCODE_PROVIDER = "opencode-go"
@@ -53,6 +55,20 @@ class OpenCodeRunResult:
     tool_error_count: int
     session_id: str | None
     error: str | None
+    uncached_input_tokens_per_request: float | None = None
+    missed_reuse_tokens_per_request: float | None = None
+
+
+def _step_request_usage(tokens: dict[str, Any]) -> tuple[int, int]:
+    step_input = int(tokens.get("input") or 0)
+    cache = tokens.get("cache")
+    step_cached = 0
+    step_cache_write = 0
+    if isinstance(cache, dict):
+        step_cached = int(cache.get("read") or 0)
+        step_cache_write = int(cache.get("write") or 0)
+    total_input = step_input + step_cached + step_cache_write
+    return total_input, step_cached
 
 
 async def _docker(
@@ -424,6 +440,7 @@ class OpenCodeEnvironment:
         cached_tokens = 0
         cost_usd = 0.0
         tool_error_count = 0
+        request_cache_usage: list[tuple[int, int]] = []
         session_id: str | None = None
         stop_reason: str | None = None
         error: str | None = None
@@ -493,16 +510,10 @@ class OpenCodeEnvironment:
                         steps += 1
                         tokens = part.get("tokens")
                         if isinstance(tokens, dict):
-                            step_input = int(tokens.get("input") or 0)
                             step_output = int(tokens.get("output") or 0)
                             step_reasoning = int(tokens.get("reasoning") or 0)
-                            cache = tokens.get("cache")
-                            step_cached = 0
-                            step_cache_write = 0
-                            if isinstance(cache, dict):
-                                step_cached = int(cache.get("read") or 0)
-                                step_cache_write = int(cache.get("write") or 0)
-                            total_input = step_input + step_cached + step_cache_write
+                            total_input, step_cached = _step_request_usage(tokens)
+                            request_cache_usage.append((total_input, step_cached))
                             input_tokens += total_input
                             output_tokens += step_output + step_reasoning
                             cached_tokens += step_cached
@@ -591,6 +602,9 @@ class OpenCodeEnvironment:
                     or last_event_error
                     or f"opencode exited with code {code}"
                 )
+        uncached_per_request, missed_per_request = request_cache_metrics(
+            request_cache_usage
+        )
         return OpenCodeRunResult(
             stop_reason=stop_reason,
             steps=steps,
@@ -602,4 +616,6 @@ class OpenCodeEnvironment:
             tool_error_count=tool_error_count,
             session_id=session_id,
             error=error,
+            uncached_input_tokens_per_request=uncached_per_request,
+            missed_reuse_tokens_per_request=missed_per_request,
         )

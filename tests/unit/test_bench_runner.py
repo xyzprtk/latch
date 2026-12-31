@@ -88,11 +88,15 @@ def test_old_records_without_regrade_fields_load(tmp_path: Path) -> None:
     raw = json.loads(record.model_dump_json())
     raw.pop("regraded_at", None)
     raw.pop("regrade_commit", None)
+    raw.pop("uncached_input_tokens_per_request", None)
+    raw.pop("missed_reuse_tokens_per_request", None)
     path = tmp_path / "legacy.jsonl"
     path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
     loaded = load_records(path)
     assert loaded[0].regraded_at is None
     assert loaded[0].regrade_commit is None
+    assert loaded[0].uncached_input_tokens_per_request is None
+    assert loaded[0].missed_reuse_tokens_per_request is None
 
 
 def test_stop_reason_mapping() -> None:
@@ -368,6 +372,8 @@ async def test_opencode_trial_builds_record_and_uses_harness_slot(
                 tool_error_count=1,
                 session_id="osess",
                 error=None,
+                uncached_input_tokens_per_request=12.5,
+                missed_reuse_tokens_per_request=3.5,
             )
 
     async def fake_grade(plan, workspace):  # type: ignore[no-untyped-def]
@@ -390,6 +396,8 @@ async def test_opencode_trial_builds_record_and_uses_harness_slot(
     assert record.steps == 2
     assert record.tool_error_count == 1
     assert record.database_path is None
+    assert record.uncached_input_tokens_per_request == 12.5
+    assert record.missed_reuse_tokens_per_request == 3.5
     assert env.workspace is not None and (env.workspace / "edited.txt").exists()
 
 
@@ -450,6 +458,8 @@ async def test_both_harnesses_receive_the_same_bench_instruction(
                 tool_error_count=0,
                 session_id="osess",
                 error=None,
+                uncached_input_tokens_per_request=12.5,
+                missed_reuse_tokens_per_request=3.5,
             )
 
     async def fake_grade(plan: TrialPlan, workspace: Path) -> GradeResult:
@@ -493,3 +503,49 @@ async def test_both_harnesses_receive_the_same_bench_instruction(
     assert str(latch_seen["user_task"]).encode() == str(
         opencode_seen["instruction"]
     ).encode()
+
+
+def test_latch_cache_metrics_use_recorded_request_tokens(tmp_path: Path) -> None:
+    from latch.core.events import (
+        ContextEditedEvent,
+        ModelResponseEvent,
+    )
+    from latch.core.session import SessionStore
+    from latch_bench.runner import _latch_request_cache_metrics
+
+    store = SessionStore(tmp_path / "events.db", session_id="s1")
+    for input_tokens, cached_tokens in ((1000, 0), (1200, 700)):
+        store.emit(
+            ModelResponseEvent,
+            text="x",
+            reasoning_text=None,
+            tool_calls=[],
+            finish_reason="stop",
+            input_tokens=input_tokens,
+            output_tokens=10,
+            cached_tokens=cached_tokens,
+            cost_usd=0.001,
+            latency_ms=1,
+        )
+    store.emit(
+        ContextEditedEvent,
+        action="compacted",
+        description="summary",
+        tokens_before=2000,
+        tokens_after=1000,
+        input_tokens=500,
+        output_tokens=50,
+        cached_tokens=100,
+        cost_usd=0.001,
+    )
+    store.emit(
+        ContextEditedEvent,
+        action="cleared",
+        description="clear",
+        tokens_before=2000,
+        tokens_after=1000,
+    )
+    events = store.events()
+    uncached, missed = _latch_request_cache_metrics(events)
+    assert uncached == pytest.approx((1000 + 500 + 400) / 3)
+    assert missed == pytest.approx((300 + 400) / 2)

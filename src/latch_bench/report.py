@@ -181,6 +181,11 @@ def _render_config(
         f"- Median steps: {_number(summary.median_steps)}",
         f"- Median tokens: {_number(summary.median_tokens)}",
         f"- Median cached tokens: {_number(summary.median_cached_tokens)}",
+        f"- Cache hit rate: {_maybe_percent(summary.cache_hit_rate)}",
+        f"- Uncached input tokens per request: "
+        f"{_number(summary.uncached_input_tokens_per_request)}",
+        f"- Missed reuse tokens per request: "
+        f"{_number(summary.missed_reuse_tokens_per_request)}",
         f"- Median wall time: {_number(summary.median_wall_time_s)} s",
         f"- Excluded dirty trials: {summary.excluded_dirty}",
         f"- Infrastructure errors: {summary.infra_errors}",
@@ -777,6 +782,17 @@ def render_html(
         parts.append(f"<li>Median steps: {_number(summary.median_steps)}</li>")
         parts.append(f"<li>Median tokens: {_number(summary.median_tokens)}</li>")
         parts.append(f"<li>Median cached tokens: {_number(summary.median_cached_tokens)}</li>")
+        parts.append(
+            f"<li>Cache hit rate: {_maybe_percent(summary.cache_hit_rate)}</li>"
+        )
+        parts.append(
+            "<li>Uncached input tokens per request: "
+            f"{_number(summary.uncached_input_tokens_per_request)}</li>"
+        )
+        parts.append(
+            "<li>Missed reuse tokens per request: "
+            f"{_number(summary.missed_reuse_tokens_per_request)}</li>"
+        )
         parts.append(f"<li>Median wall time: {_number(summary.median_wall_time_s)} s</li>")
         parts.append(f"<li>Excluded dirty trials: {summary.excluded_dirty}</li>")
         parts.append(f"<li>Infrastructure errors: {summary.infra_errors}</li>")
