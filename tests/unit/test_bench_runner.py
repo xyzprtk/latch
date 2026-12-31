@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -74,6 +75,24 @@ def test_records_round_trip_and_corrupt_line_raises(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError):
         load_records(path)
     assert load_records(tmp_path / "missing.jsonl") == []
+
+
+def test_old_records_without_regrade_fields_load(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    record = _record(plan)
+    raw = json.loads(record.model_dump_json())
+    raw.pop("regraded_at", None)
+    raw.pop("regrade_commit", None)
+    path = tmp_path / "legacy.jsonl"
+    path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+    loaded = load_records(path)
+    assert loaded[0].regraded_at is None
+    assert loaded[0].regrade_commit is None
 
 
 def test_stop_reason_mapping() -> None:

@@ -140,6 +140,32 @@ def test_report_renders_pilot_summary_and_exclusions() -> None:
     assert render_markdown([]).startswith("# Latch benchmark report")
 
 
+def test_report_shows_regraded_record_count() -> None:
+    from latch_bench.report import render_html
+
+    original = _record("t1", 1, True, cost=0.01)
+    regraded = original.model_copy(
+        update={
+            "regraded_at": datetime.now(UTC),
+            "regrade_commit": "abc123",
+        }
+    )
+    second = _record("t2", 1, True, cost=0.02).model_copy(
+        update={
+            "regraded_at": datetime.now(UTC),
+            "regrade_commit": "abc123",
+        }
+    )
+    markdown = render_markdown([original, regraded, second], configurations=["full"])
+    assert "Regraded records: 2" in markdown
+    assert "Regraded records" not in render_markdown(
+        [original], configurations=["full"]
+    )
+    html = render_html([original, regraded, second], configurations=["full"])
+    assert "<li>Regraded records: 2</li>" in html
+    assert "Regraded records" not in render_html([original], configurations=["full"])
+
+
 def test_report_compares_pass_and_cost_with_intervals() -> None:
     base = [_record(f"t{number}", 1, False, cost=0.03) for number in range(6)]
     better = [

@@ -128,6 +128,8 @@ class TrialRecord(BaseModel):
     workspace_path: str | None = None
     error: str | None = None
     recorded_at: datetime
+    regraded_at: datetime | None = None
+    regrade_commit: str | None = None
 
 
 @dataclass(frozen=True)

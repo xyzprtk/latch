@@ -62,6 +62,7 @@ from latch.tools.search import GrepTool, ListFilesTool
 from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import FingerprintError
+from latch_bench.regrade import RegradeError, regrade_file
 from latch_bench.report import render_html, render_markdown
 from latch_bench.runner import (
     Configuration,
@@ -72,7 +73,7 @@ from latch_bench.runner import (
     TrialRecord,
     load_records,
 )
-from latch_bench.task import TaskError, load_tasks
+from latch_bench.task import FAMILIES, TaskError, load_tasks
 from latch_bench.validate import validate_tasks
 
 CONFIRMATIONS_FILE = "confirmed_directories.json"
@@ -1180,6 +1181,48 @@ def eval_validate(
     typer.echo(f"Validated {len(results)} task(s): {len(results) - failed} passed, {failed} failed")
     if failed:
         raise typer.Exit(code=1)
+
+
+@eval_app.command("regrade")
+def eval_regrade(
+    out: Annotated[
+        Path, typer.Option("--out", help="Write regraded records to this path.")
+    ],
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    family: Annotated[
+        str | None,
+        typer.Option("--family", help="Only regrade records in this family."),
+    ] = None,
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 2,
+) -> None:
+    if family is not None and family not in FAMILIES:
+        typer.echo(f"--family must be one of: {', '.join(FAMILIES)}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    try:
+        records = asyncio.run(
+            regrade_file(
+                results,
+                out,
+                tasks=tasks,
+                family=family,
+                concurrency=concurrency,
+            )
+        )
+    except (RegradeError, RuntimeError) as exc:
+        typer.echo(f"Regrade error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    regraded = sum(1 for record in records if record.regraded_at is not None)
+    typer.echo(f"Regraded {regraded} record(s); wrote {len(records)} to {out}")
 
 
 if __name__ == "__main__":

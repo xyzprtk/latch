@@ -35,6 +35,7 @@ def _render_config(
     pilot: bool,
     meta: dict[str, set[str]] | None = None,
     slices: Sequence[SliceSummary] = (),
+    regraded_count: int = 0,
 ) -> list[str]:
     lines = [f"## Configuration: `{summary.configuration}`", ""]
     if meta:
@@ -56,6 +57,8 @@ def _render_config(
             )
         if summary.infra_errors:
             lines.append(f"Infrastructure errors: {summary.infra_errors}")
+        if regraded_count:
+            lines.append(f"Regraded records: {regraded_count}")
         lines.append("")
         return lines
     if pilot:
@@ -64,24 +67,25 @@ def _render_config(
             "Effects whose interval includes zero are not measurable at this sample size."
         )
         lines.append("")
-    lines.extend(
-        [
-            f"- Tasks: {summary.task_count}",
-            f"- Trials: {summary.trial_count}",
-            f"- Pass rate: {_percent(summary.pass_rate)} "
-            f"(95% interval {_percent(summary.ci_low)} to {_percent(summary.ci_high)})",
-            f"- Reliability (all trials passed): {_percent(summary.reliability)}",
-            f"- Cost per trial: {_money(summary.cost_per_trial)}",
-            f"- Cost per solved task: {_money(summary.cost_per_solved_task)}",
-            f"- Median steps: {_number(summary.median_steps)}",
-            f"- Median tokens: {_number(summary.median_tokens)}",
-            f"- Median cached tokens: {_number(summary.median_cached_tokens)}",
-            f"- Median wall time: {_number(summary.median_wall_time_s)} s",
-            f"- Excluded dirty trials: {summary.excluded_dirty}",
-            f"- Infrastructure errors: {summary.infra_errors}",
-            "",
-        ]
-    )
+    summary_lines = [
+        f"- Tasks: {summary.task_count}",
+        f"- Trials: {summary.trial_count}",
+        f"- Pass rate: {_percent(summary.pass_rate)} "
+        f"(95% interval {_percent(summary.ci_low)} to {_percent(summary.ci_high)})",
+        f"- Reliability (all trials passed): {_percent(summary.reliability)}",
+        f"- Cost per trial: {_money(summary.cost_per_trial)}",
+        f"- Cost per solved task: {_money(summary.cost_per_solved_task)}",
+        f"- Median steps: {_number(summary.median_steps)}",
+        f"- Median tokens: {_number(summary.median_tokens)}",
+        f"- Median cached tokens: {_number(summary.median_cached_tokens)}",
+        f"- Median wall time: {_number(summary.median_wall_time_s)} s",
+        f"- Excluded dirty trials: {summary.excluded_dirty}",
+        f"- Infrastructure errors: {summary.infra_errors}",
+    ]
+    if regraded_count:
+        summary_lines.append(f"- Regraded records: {regraded_count}")
+    summary_lines.append("")
+    lines.extend(summary_lines)
     if slices:
         lines.extend(
             [
@@ -337,12 +341,19 @@ def render_markdown(
                 if record.reasoning_effort
             },
         }
+        regraded_count = sum(
+            1
+            for record in records
+            if record.configuration == summary.configuration
+            and record.regraded_at is not None
+        )
         lines.extend(
             _render_config(
                 summary,
                 pilot=bool(pilot),
                 meta=meta,
                 slices=slice_summaries(records, configuration=summary.configuration),
+                regraded_count=regraded_count,
             )
         )
     return "\n".join(lines).rstrip() + "\n"
@@ -513,6 +524,9 @@ def render_html(
         config_records = [
             record for record in records if record.configuration == summary.configuration
         ]
+        regraded_count = sum(
+            1 for record in config_records if record.regraded_at is not None
+        )
         parts.append(f'<section id="cfg-{slug}">')
         parts.append(f"<h2>Configuration: <code>{_esc(summary.configuration)}</code></h2>")
         first_clean = next(
@@ -533,10 +547,14 @@ def render_html(
                 )
             parts.append(f'<p class="muted">{"; ".join(meta_parts)}</p>')
         if summary.trial_count == 0:
+            regraded_text = (
+                f" Regraded records: {regraded_count}." if regraded_count else ""
+            )
             parts.append(
                 '<p>No clean complete trials for this configuration.'
                 f" Excluded dirty trials: {summary.excluded_dirty}."
-                f" Infrastructure errors: {summary.infra_errors}.</p></section>"
+                f" Infrastructure errors: {summary.infra_errors}."
+                f"{regraded_text}</p></section>"
             )
             continue
         parts.append("<ul>")
@@ -559,6 +577,8 @@ def render_html(
         parts.append(f"<li>Median wall time: {_number(summary.median_wall_time_s)} s</li>")
         parts.append(f"<li>Excluded dirty trials: {summary.excluded_dirty}</li>")
         parts.append(f"<li>Infrastructure errors: {summary.infra_errors}</li>")
+        if regraded_count:
+            parts.append(f"<li>Regraded records: {regraded_count}</li>")
         parts.append("</ul>")
 
         slices = slice_summaries(records, configuration=summary.configuration)
