@@ -17,7 +17,7 @@ def test_read_api_key_refuses_missing_value(value: str | None) -> None:
 def test_settings_snapshot_contains_no_secret() -> None:
     from latch.config import DEFAULT_MAX_OUTPUT_TOKENS
 
-    assert DEFAULT_MAX_OUTPUT_TOKENS == 8192
+    assert DEFAULT_MAX_OUTPUT_TOKENS == 16384
     snapshot = Settings().snapshot()
     assert snapshot["model"] == "deepseek-v4.1-flash"
     assert "api_key" not in snapshot
