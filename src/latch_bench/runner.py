@@ -35,6 +35,7 @@ from latch.core.messages import ToolDefinition
 from latch.core.session import SessionStore
 from latch.models.base import ModelClient, ModelRequest, StreamEvent, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
+from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import PermissionPolicy
 from latch.sandbox.base import SandboxInfraError
 from latch.sandbox.container import ContainerSandbox
@@ -543,7 +544,7 @@ class EvalRunner:
                 log=store,
                 user_task=bench_instruction(plan.task),
                 model=self.config.model,
-                client=client,
+                client=RetryingModelClient(client),
                 tools=ToolRegistry(tools),
                 sandbox=sandbox,
                 artifacts_dir=paths.artifacts,

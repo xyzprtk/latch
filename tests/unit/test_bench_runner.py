@@ -6,6 +6,7 @@ import pytest
 
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.models.base import UsageLimitError
+from latch.models.retry import RetryingModelClient
 from latch_bench.fingerprint import Fingerprint
 from latch_bench.runner import (
     EvalPaused,
@@ -501,6 +502,7 @@ async def test_both_harnesses_receive_the_same_bench_instruction(
     expected = bench_instruction(task)
     assert expected == f"{task.instruction.rstrip()}\n\n{BENCH_RULES}"
     assert latch_seen["user_task"] == expected
+    assert isinstance(latch_seen["client"], RetryingModelClient)
     assert opencode_seen["instruction"] == expected
     assert str(latch_seen["user_task"]).encode() == str(
         opencode_seen["instruction"]

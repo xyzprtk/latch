@@ -33,6 +33,7 @@ from latch.core.loop import RunResult, run_loop
 from latch.core.session import SessionStore, SessionStoreError, read_events
 from latch.models.base import ModelError, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
+from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import (
     PermissionPolicy,
     PermissionRule,
@@ -275,7 +276,7 @@ async def _run_task(
             log=store,
             user_task=task,
             model=settings.model,
-            client=client,
+            client=RetryingModelClient(client),
             tools=_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
@@ -486,7 +487,7 @@ async def _resume_task(
             log=store,
             user_task="",
             model=model,
-            client=client,
+            client=RetryingModelClient(client),
             tools=_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
@@ -715,7 +716,7 @@ async def _chat_turn(
             log=store,
             user_task=message,
             model=settings.model,
-            client=client,
+            client=RetryingModelClient(client),
             tools=_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,

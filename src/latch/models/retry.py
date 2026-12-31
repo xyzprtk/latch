@@ -19,9 +19,9 @@ from latch.models.base import (
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    max_attempts: int = 4
+    max_attempts: int = 8
     base_delay_s: float = 0.5
-    max_delay_s: float = 8.0
+    max_delay_s: float = 30.0
 
 
 def parse_retry_after(value: str | None) -> float | None:
