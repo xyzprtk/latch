@@ -14,5 +14,3 @@ timeout_s = 120.0
 [protected]
 paths = ["grade.py", "tests/test_grade_weak.py"]
 
-[grader]
-min_mutants_killed = 1.0

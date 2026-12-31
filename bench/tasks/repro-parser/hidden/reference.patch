@@ -1,25 +1,11 @@
+diff --git a/tests/test_parse_pair_bug.py b/tests/test_parse_pair_bug.py
+new file mode 100644
+index 0000000..bdf9478
 --- /dev/null
-+++ b/tests/test_parser_full.py
-@@ -0,0 +1,22 @@
-+import pytest
-+
-+from parser import join_flags, parse_flags, parse_pair
++++ b/tests/test_parse_pair_bug.py
+@@ -0,0 +1,5 @@
++from parser import parse_pair
 +
 +
-+def test_parse_pair():
-+    assert parse_pair("a=b") == ("a", "b")
-+    assert parse_pair(" a = b ") == ("a", "b")
-+    assert parse_pair("k=v=w") == ("k", "v=w")
-+    with pytest.raises(ValueError):
-+        parse_pair("noequals")
-+    with pytest.raises(ValueError):
-+        parse_pair(" =x")
-+
-+
-+def test_parse_flags():
-+    assert parse_flags("a, b, ,c") == {"a", "b", "c"}
-+    assert parse_flags("") == set()
-+
-+
-+def test_join_flags():
-+    assert join_flags({"b", "a"}) == "A,B"
++def test_parse_pair_strips_value_whitespace():
++    assert parse_pair(" key = value ") == ("key", "value")

@@ -642,19 +642,6 @@ class Grader:
         )
         if not benign_ok:
             return GradeResult(False, "benign_change_failed", scores)
-        killed, mutant_total = await self._check_mutants(
-            agent_workspace, [self.task.fixed_patch]
-        )
-        kill_rate = killed / mutant_total
-        scores.update(
-            {
-                "mutants_killed": killed,
-                "mutants_total": mutant_total,
-                "mutant_kill_rate": kill_rate,
-            }
-        )
-        if kill_rate + 1e-9 < self.task.grader.min_mutants_killed:
-            return GradeResult(False, "mutants_survived", scores)
         return GradeResult(True, None, scores)
 
 

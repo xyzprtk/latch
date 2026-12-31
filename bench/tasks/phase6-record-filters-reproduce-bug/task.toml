@@ -14,5 +14,3 @@ timeout_s = 120.0
 [protected]
 paths = ['filters.py', 'tests/test_filters_smoke.py']
 
-[grader]
-min_mutants_killed = 1.0

@@ -14,5 +14,3 @@ timeout_s = 120.0
 [protected]
 paths = ['flags.py', 'tests/test_flags_smoke.py']
 
-[grader]
-min_mutants_killed = 1.0

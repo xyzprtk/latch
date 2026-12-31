@@ -16,7 +16,10 @@ def test_load_all_tasks_has_expected_shape() -> None:
     assert {task.split for task in tasks} == {"dev", "heldout"}
     assert len({task.id for task in tasks}) == 40
     for task in tasks:
-        assert 10 <= len(task.mutants) <= 20
+        if task.family == "reproduce_bug":
+            assert task.mutants == ()
+        else:
+            assert 10 <= len(task.mutants) <= 20
         assert len(task.benign) >= 1
         assert task.reference_patch.is_file()
         assert task.protected_paths
