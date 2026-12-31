@@ -401,3 +401,44 @@ def test_invalid_tool_arguments_are_sent_as_empty_object_every_time() -> None:
     ]
     assert bad.raw_arguments == '{"message": "unterminated'
     assert array.raw_arguments == "[]"
+
+
+def test_conversation_start_is_unchanged_after_broken_tool_call() -> None:
+    bad = ToolCall(
+        id="c1",
+        name="echo",
+        arguments=None,
+        raw_arguments='{"message": "unterminated',
+    )
+    assistant = AssistantMessage(tool_calls=[bad])
+    first = build_request_body(
+        ModelRequest(
+            model="m",
+            session_id="s",
+            messages=[
+                SystemMessage(content="sys"),
+                UserMessage(content="hi"),
+                assistant,
+            ],
+        )
+    )
+    second = build_request_body(
+        ModelRequest(
+            model="m",
+            session_id="s",
+            messages=[
+                SystemMessage(content="sys"),
+                UserMessage(content="hi"),
+                assistant,
+                ToolResultMessage(
+                    tool_call_id="c1",
+                    content="Invalid JSON arguments",
+                    is_error=True,
+                ),
+            ],
+        )
+    )
+    first_messages = first["messages"]
+    assert second["messages"][: len(first_messages)] == first_messages
+    assert first_messages[2]["tool_calls"][0]["function"]["arguments"] == "{}"
+    assert bad.raw_arguments == '{"message": "unterminated'

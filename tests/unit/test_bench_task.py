@@ -31,7 +31,7 @@ def test_load_all_tasks_has_expected_shape() -> None:
             assert task.fixed_patch is not None
     long_tasks = [task for task in tasks if task.id.startswith("long-")]
     assert len(long_tasks) >= 2
-    assert all(1000 <= task.limits.context_window_tokens <= 15000 for task in long_tasks)
+    assert all(task.limits.context_window_tokens == 9000 for task in long_tasks)
     assert all(task.limits.max_steps >= 30 for task in long_tasks)
     assert {task.limits.timeout_s for task in tasks} == {240.0, 360.0, 600.0}
     real_tasks = [task for task in tasks if task.source_url is not None]
