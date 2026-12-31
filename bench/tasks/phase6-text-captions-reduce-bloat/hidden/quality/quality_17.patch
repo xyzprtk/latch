@@ -1,0 +1,11 @@
+--- a/captions.py
++++ b/captions.py
+@@ -11,7 +11,7 @@
+     text = normalize(text)
+     if len(text) <= width:
+         return text
+-    if width <= 3:
++    if width <= 4:
+         return text[:width]
+     head = (width - 3) // 2
+     tail = width - 3 - head

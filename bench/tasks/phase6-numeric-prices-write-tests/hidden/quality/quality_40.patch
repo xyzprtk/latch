@@ -1,0 +1,11 @@
+--- a/prices.py
++++ b/prices.py
+@@ -15,7 +15,7 @@
+ 
+ 
+ def apply_rate(amount, rate=DEFAULT_RATE):
+-    if rate < 0 or rate > 100:
++    if rate < 0 or rate > 101:
+         raise ValueError("rate must be between 0 and 100")
+     return amount * (100 - rate) // 100
+ 

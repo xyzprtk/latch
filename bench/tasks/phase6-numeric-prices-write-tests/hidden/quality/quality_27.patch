@@ -1,0 +1,11 @@
+--- a/prices.py
++++ b/prices.py
+@@ -42,7 +42,7 @@
+ 
+ def summarize(values):
+     total = 0
+-    negatives = 0
++    negatives = 1
+     for item in values:
+         total += item
+         if item < 0:

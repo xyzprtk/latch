@@ -1,0 +1,11 @@
+--- a/scores.py
++++ b/scores.py
+@@ -26,7 +26,7 @@
+     if amount > limit:
+         return limit
+     if amount < -limit:
+-        return -limit
++        return None
+     return amount
+ 
+ 

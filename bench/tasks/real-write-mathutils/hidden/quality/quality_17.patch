@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -226,7 +226,7 @@
+         return self.val
+ 
+     def as_bytes(self):
+-        return binascii.unhexlify(self.as_hex())
++        return None
+ 
+     @classmethod
+     def from_list(cls, list_):

@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -86,7 +86,7 @@
+                 return self.var_name
+ 
+         def __bool__(self):
+-            return False
++            return None
+ 
+         def __copy__(self):
+             return self

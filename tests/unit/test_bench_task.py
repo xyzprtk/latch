@@ -74,3 +74,28 @@ def test_invalid_task_definition_is_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(TaskError, match="unknown family"):
         load_task(task_dir)
+
+
+def test_load_task_reads_quality_mutants_sorted(tmp_path: Path) -> None:
+    task_dir = tmp_path / "quality-task"
+    workspace = task_dir / "workspace"
+    hidden = task_dir / "hidden"
+    quality = hidden / "quality"
+    workspace.mkdir(parents=True)
+    quality.mkdir(parents=True)
+    (workspace / "source.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (hidden / "reference.patch").write_text("# reference\n", encoding="utf-8")
+    (quality / "quality_02.patch").write_text("# two\n", encoding="utf-8")
+    (quality / "quality_01.patch").write_text("# one\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        'id = "quality-task"\nfamily = "write_tests"\nsplit = "dev"\nimage = "img"\n'
+        'instruction = "do it"\n[protected]\npaths = ["source.py"]\n'
+        "[grader]\nmin_coverage = 0.8\nmin_mutants_killed = 0.8\n",
+        encoding="utf-8",
+    )
+    task = load_task(task_dir)
+    assert [path.name for path in task.quality_mutants] == [
+        "quality_01.patch",
+        "quality_02.patch",
+    ]
+

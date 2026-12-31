@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -183,7 +183,7 @@
+         return self.len
+ 
+     def __eq__(self, other):
+-        if type(self) is not type(other):
++        if type(self) is type(other):
+             return NotImplemented
+         return self.val == other.val and self.len == other.len
+ 

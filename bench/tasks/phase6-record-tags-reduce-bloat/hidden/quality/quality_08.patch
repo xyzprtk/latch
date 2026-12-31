@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -31,7 +31,7 @@
+     ordered = sorted(tags, key=lambda item: item.lower())
+     if upper:
+         ordered = [item.upper() for item in ordered]
+-    return ",".join(ordered)
++    return None
+ 
+ 
+ def filter_tags(tags, prefix=DEFAULT_PREFIX):

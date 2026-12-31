@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -3,7 +3,7 @@
+         raise ValueError("amount cannot be negative")
+     if rate < 0:
+         raise ValueError("rate cannot be negative")
+-    return round(amount * (1 + rate), 2)
++    return round(amount * (1 - rate), 2)
+ 
+ 
+ def bulk_price(quantity, unit_price):

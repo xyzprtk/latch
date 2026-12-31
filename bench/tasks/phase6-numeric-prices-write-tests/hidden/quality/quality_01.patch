@@ -1,0 +1,8 @@
+--- a/prices.py
++++ b/prices.py
+@@ -1,4 +1,4 @@
+-DEFAULT_LIMIT = 100
++DEFAULT_LIMIT = 101
+ DEFAULT_RATE = 10
+ 
+ 

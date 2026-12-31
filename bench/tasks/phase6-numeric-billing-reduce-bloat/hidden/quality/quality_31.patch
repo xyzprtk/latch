@@ -1,0 +1,11 @@
+--- a/billing.py
++++ b/billing.py
+@@ -33,7 +33,7 @@
+ def categorize(amount):
+     if amount < 0:
+         return "negative"
+-    if amount == 0:
++    if not (amount == 0):
+         return "zero"
+     if amount >= DEFAULT_LIMIT:
+         return "large"

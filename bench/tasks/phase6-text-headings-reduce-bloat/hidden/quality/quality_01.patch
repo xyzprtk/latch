@@ -1,0 +1,8 @@
+--- a/headings.py
++++ b/headings.py
+@@ -1,4 +1,4 @@
+-DEFAULT_WIDTH = 15
++DEFAULT_WIDTH = 16
+ 
+ 
+ def normalize(text):

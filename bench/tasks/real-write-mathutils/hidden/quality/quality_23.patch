@@ -1,0 +1,8 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -256,4 +256,4 @@
+ 
+     def __repr__(self):
+         cn = self.__class__.__name__
+-        return f"{cn}('{self.as_bin()}')"
++        return None

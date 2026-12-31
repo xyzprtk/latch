@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -10,7 +10,7 @@
+     if not key:
+         raise ValueError("empty key")
+     if not value:
+-        raise ValueError("empty value")
++        pass
+     return key, value
+ 
+ 

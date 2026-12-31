@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -211,7 +211,7 @@
+ 
+     def as_bin(self):
+         if not self.len:
+-            return ''
++            return None
+         return f'{{0:0{self.len}b}}'.format(self.val)
+ 
+     def as_hex(self):

@@ -1,0 +1,11 @@
+--- a/prices.py
++++ b/prices.py
+@@ -22,7 +22,7 @@
+ 
+ def clamp_amount(amount, limit=DEFAULT_LIMIT):
+     if limit < 0:
+-        raise ValueError("limit cannot be negative")
++        pass
+     if amount > limit:
+         return limit
+     if amount < -limit:

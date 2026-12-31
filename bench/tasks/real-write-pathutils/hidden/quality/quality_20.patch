@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -123,7 +123,7 @@
+         dpath = orig_dpath
+     if ext is None:
+         ext = orig_ext
+-    if base is None:
++    if not (base is None):
+         base = orig_base
+     # Recombine into new path
+     new_fname = ''.join((prefix, base, suffix, ext))

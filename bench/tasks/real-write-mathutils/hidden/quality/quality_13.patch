@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -207,7 +207,7 @@
+         return hash(self.val)
+ 
+     def as_list(self):
+-        return [c == '1' for c in self.as_bin()]
++        return None
+ 
+     def as_bin(self):
+         if not self.len:

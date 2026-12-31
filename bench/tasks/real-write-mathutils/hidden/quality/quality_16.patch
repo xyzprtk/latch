@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -223,7 +223,7 @@
+         return ret
+ 
+     def as_int(self):
+-        return self.val
++        return None
+ 
+     def as_bytes(self):
+         return binascii.unhexlify(self.as_hex())

@@ -1,0 +1,11 @@
+--- a/headings.py
++++ b/headings.py
+@@ -14,7 +14,7 @@
+     if width <= 3:
+         return text[:width]
+     head = (width - 3) // 2
+-    tail = width - 3 - head
++    tail = width - 3 + head
+     return text[:head] + "..." + text[-tail:]
+ 
+ 

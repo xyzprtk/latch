@@ -1,0 +1,11 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -12,7 +12,7 @@
+     if amount <= 0:
+         raise ValueError("amount must be positive")
+     if amount > balance:
+-        raise InsufficientFunds("insufficient funds")
++        pass
+     return balance - amount
+ 
+ 

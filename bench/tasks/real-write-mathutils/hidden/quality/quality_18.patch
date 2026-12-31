@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -230,7 +230,7 @@
+ 
+     @classmethod
+     def from_list(cls, list_):
+-        return cls(list_)
++        return None
+ 
+     @classmethod
+     def from_bin(cls, bin):

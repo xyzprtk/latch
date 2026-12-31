@@ -19,6 +19,7 @@ FAMILIES: tuple[Family, ...] = (
     "fix_flaky",
     "reproduce_bug",
 )
+QUALITY_FAMILIES: tuple[Family, ...] = ("write_tests", "reduce_bloat")
 
 
 class TaskError(ValueError):
@@ -69,6 +70,7 @@ class Task:
     mutants: tuple[Path, ...]
     benign: tuple[Path, ...]
     baseline: BaselineMetrics | None
+    quality_mutants: tuple[Path, ...] = ()
     source_url: str | None = None
     source_commit: str | None = None
     license: str | None = None
@@ -172,6 +174,9 @@ def load_task(task_dir: Path) -> Task:
         raise TaskError(f"Reproduce-bug task {task_id} is missing hidden/fixed.patch")
     mutant_paths = tuple(sorted((hidden_dir / "mutants").glob("*.patch")))
     benign_paths = tuple(sorted((hidden_dir / "benign").glob("*.patch")))
+    quality_mutant_paths = tuple(
+        sorted((hidden_dir / "quality").glob("*.patch"))
+    )
     source_table = data.get("source") or {}
     if not isinstance(source_table, dict):
         raise TaskError(f"Task {task_id} source must be a table")
@@ -221,6 +226,7 @@ def load_task(task_dir: Path) -> Task:
         mutants=mutant_paths,
         benign=benign_paths,
         baseline=baseline,
+        quality_mutants=quality_mutant_paths,
         source_url=source_url if isinstance(source_url, str) else None,
         source_commit=source_commit if isinstance(source_commit, str) else None,
         license=license_name if isinstance(license_name, str) else None,

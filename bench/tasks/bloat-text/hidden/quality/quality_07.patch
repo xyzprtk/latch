@@ -1,0 +1,11 @@
+--- a/textutil.py
++++ b/textutil.py
+@@ -6,7 +6,7 @@
+     if limit < 0:
+         raise ValueError("limit cannot be negative")
+     if len(text) <= limit:
+-        return text
++        return None
+     if limit <= 3:
+         return text[:limit]
+     return text[: limit - 3] + "..."

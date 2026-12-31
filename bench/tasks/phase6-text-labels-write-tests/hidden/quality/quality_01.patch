@@ -1,0 +1,8 @@
+--- a/labels.py
++++ b/labels.py
+@@ -1,4 +1,4 @@
+-DEFAULT_WIDTH = 12
++DEFAULT_WIDTH = 13
+ 
+ 
+ def normalize(text):

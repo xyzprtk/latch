@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -193,7 +193,7 @@
+         return Bits(self.val | other.val, max(self.len, other.len))
+ 
+     def __and__(self, other):
+-        if type(self) is not type(other):
++        if type(self) is type(other):
+             return NotImplemented
+         return Bits(self.val & other.val, max(self.len, other.len))
+ 

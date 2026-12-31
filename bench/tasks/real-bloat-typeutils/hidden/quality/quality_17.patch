@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -157,7 +157,7 @@
+     except (AttributeError, TypeError):
+         raise TypeError('expected type object, not %r' % cls)
+     seen, ret = set(), []
+-    while to_check:
++    while not (to_check):
+         cur = to_check.popleft()
+         if cur in seen:
+             continue

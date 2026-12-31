@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -15,7 +15,7 @@
+         factor = 0.9
+     else:
+         factor = 1.0
+-    return round(quantity * unit_price * factor, 2)
++    return round(quantity * unit_price * factor, 3)
+ 
+ 
+ def clamp_discount(percent):

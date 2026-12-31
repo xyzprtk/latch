@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -155,7 +155,7 @@
+     try:
+         to_check = deque(type.__subclasses__(cls))
+     except (AttributeError, TypeError):
+-        raise TypeError('expected type object, not %r' % cls)
++        raise TypeError('expected type object, not %r' * cls)
+     seen, ret = set(), []
+     while to_check:
+         cur = to_check.popleft()

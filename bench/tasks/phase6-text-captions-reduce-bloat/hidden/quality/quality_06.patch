@@ -1,0 +1,8 @@
+--- a/captions.py
++++ b/captions.py
+@@ -31,4 +31,4 @@
+ 
+ def word_count(text):
+     tokens = tokenize(text)
+-    return {"tokens": len(tokens), "unique": len(set(tokens))}
++    return None

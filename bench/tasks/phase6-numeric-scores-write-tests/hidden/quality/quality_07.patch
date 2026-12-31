@@ -1,0 +1,9 @@
+--- a/scores.py
++++ b/scores.py
+@@ -1,5 +1,5 @@
+ DEFAULT_LIMIT = 120
+-DEFAULT_RATE = 30
++DEFAULT_RATE = 31
+ 
+ 
+ def parse_int(text):

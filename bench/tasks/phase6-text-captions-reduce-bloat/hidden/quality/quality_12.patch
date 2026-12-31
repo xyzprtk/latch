@@ -1,0 +1,11 @@
+--- a/captions.py
++++ b/captions.py
+@@ -21,7 +21,7 @@
+ def tokenize(text, sep=","):
+     if sep == "":
+         raise ValueError("separator cannot be empty")
+-    return [part.strip() for part in normalize(text).split(sep) if part.strip()]
++    return None
+ 
+ 
+ def slugify(text):

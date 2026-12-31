@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -198,7 +198,7 @@
+         return Bits(self.val & other.val, max(self.len, other.len))
+ 
+     def __lshift__(self, other):
+-        return Bits(self.val << other, self.len + other)
++        return None
+ 
+     def __rshift__(self, other):
+         return Bits(self.val >> other, max(0, self.len - other))

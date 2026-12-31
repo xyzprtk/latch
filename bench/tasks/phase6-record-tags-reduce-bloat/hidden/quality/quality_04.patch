@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -29,7 +29,7 @@
+ 
+ def format_tags(tags, upper=False):
+     ordered = sorted(tags, key=lambda item: item.lower())
+-    if upper:
++    if not (upper):
+         ordered = [item.upper() for item in ordered]
+     return ",".join(ordered)
+ 

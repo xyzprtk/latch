@@ -1,0 +1,11 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -9,7 +9,7 @@
+ 
+ 
+ def withdraw(balance, amount):
+-    if amount <= 0:
++    if amount < 0:
+         raise ValueError("amount must be positive")
+     if amount > balance:
+         raise InsufficientFunds("insufficient funds")

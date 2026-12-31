@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -164,7 +164,7 @@
+         ret.append(cur)
+         seen.add(cur)
+         to_check.extend(type.__subclasses__(cur))
+-    return ret
++    return None
+ 
+ 
+ class classproperty:

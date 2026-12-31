@@ -1,0 +1,11 @@
+--- a/billing.py
++++ b/billing.py
+@@ -23,7 +23,7 @@
+ def clamp_amount(amount, limit=DEFAULT_LIMIT):
+     if limit < 0:
+         raise ValueError("limit cannot be negative")
+-    if amount > limit:
++    if not (amount > limit):
+         return limit
+     if amount < -limit:
+         return -limit

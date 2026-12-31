@@ -1,0 +1,11 @@
+--- a/captions.py
++++ b/captions.py
+@@ -10,7 +10,7 @@
+         raise ValueError("width must be positive")
+     text = normalize(text)
+     if len(text) <= width:
+-        return text
++        return None
+     if width <= 3:
+         return text[:width]
+     head = (width - 3) // 2

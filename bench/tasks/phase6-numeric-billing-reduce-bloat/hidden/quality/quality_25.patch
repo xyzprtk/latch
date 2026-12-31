@@ -1,0 +1,11 @@
+--- a/billing.py
++++ b/billing.py
+@@ -24,7 +24,7 @@
+     if limit < 0:
+         raise ValueError("limit cannot be negative")
+     if amount > limit:
+-        return limit
++        return None
+     if amount < -limit:
+         return -limit
+     return amount

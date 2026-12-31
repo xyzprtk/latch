@@ -1,0 +1,9 @@
+--- a/tags.py
++++ b/tags.py
+@@ -36,5 +36,5 @@
+ 
+ def filter_tags(tags, prefix=DEFAULT_PREFIX):
+     if not prefix:
+-        return set(tags)
++        return None
+     return {tag for tag in tags if tag.startswith(prefix)}

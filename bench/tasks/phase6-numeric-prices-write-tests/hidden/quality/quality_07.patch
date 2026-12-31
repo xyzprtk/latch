@@ -1,0 +1,9 @@
+--- a/prices.py
++++ b/prices.py
+@@ -1,5 +1,5 @@
+ DEFAULT_LIMIT = 100
+-DEFAULT_RATE = 10
++DEFAULT_RATE = 11
+ 
+ 
+ def parse_int(text):

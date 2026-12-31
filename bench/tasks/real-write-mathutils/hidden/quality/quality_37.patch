@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -240,7 +240,7 @@
+     def from_hex(cls, hex):
+         if isinstance(hex, bytes):
+             hex = hex.decode('ascii')
+-        if hex == '':
++        if hex != '':
+             return cls('')
+         if not hex.startswith('0x'):
+             hex = '0x' + hex

@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -9,7 +9,7 @@
+ def bulk_price(quantity, unit_price):
+     if quantity <= 0:
+         raise ValueError("quantity must be positive")
+-    if quantity >= 100:
++    if quantity > 100:
+         factor = 0.8
+     elif quantity >= 50:
+         factor = 0.9

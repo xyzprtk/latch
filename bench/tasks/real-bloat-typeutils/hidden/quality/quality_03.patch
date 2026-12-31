@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -83,7 +83,7 @@
+ 
+         if var_name:
+             def __reduce__(self):
+-                return self.var_name
++                return None
+ 
+         def __bool__(self):
+             return False

@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -110,7 +110,7 @@
+     """
+     # Breakup path
+     orig_dpath, fname = split(path)
+-    if multidot:
++    if not (multidot):
+         # The first dot defines the extension
+         parts = fname.split('.', 1)
+         orig_base = parts[0]

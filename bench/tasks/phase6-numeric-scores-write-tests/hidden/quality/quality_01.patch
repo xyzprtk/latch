@@ -1,0 +1,8 @@
+--- a/scores.py
++++ b/scores.py
+@@ -1,4 +1,4 @@
+-DEFAULT_LIMIT = 120
++DEFAULT_LIMIT = 121
+ DEFAULT_RATE = 30
+ 
+ 

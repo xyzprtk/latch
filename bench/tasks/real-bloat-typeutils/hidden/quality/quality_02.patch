@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -81,7 +81,7 @@
+                 return self.var_name
+             return f'{self.__class__.__name__}({self.name!r})'
+ 
+-        if var_name:
++        if not (var_name):
+             def __reduce__(self):
+                 return self.var_name
+ 

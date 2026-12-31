@@ -62,6 +62,7 @@ from latch.tools.search import GrepTool, ListFilesTool
 from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import FingerprintError
+from latch_bench.quality import QualityError, make_quality_mutants
 from latch_bench.regrade import RegradeError, regrade_file
 from latch_bench.report import render_html, render_markdown
 from latch_bench.runner import (
@@ -1223,6 +1224,60 @@ def eval_regrade(
         raise typer.Exit(code=1) from exc
     regraded = sum(1 for record in records if record.regraded_at is not None)
     typer.echo(f"Regraded {regraded} record(s); wrote {len(records)} to {out}")
+
+
+@eval_app.command("make-quality-mutants")
+def eval_make_quality_mutants(
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    tasks_filter: Annotated[
+        str | None,
+        typer.Option("--tasks", help="Comma separated task ids to process."),
+    ] = None,
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 4,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Replace existing quality mutant patches."),
+    ] = False,
+) -> None:
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if tasks_filter:
+        wanted = {item.strip() for item in tasks_filter.split(",") if item.strip()}
+        tasks = [task for task in tasks if task.id in wanted]
+    if not tasks:
+        typer.echo("No tasks to process.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        summaries = asyncio.run(
+            make_quality_mutants(
+                results,
+                tasks,
+                force=force,
+                concurrency=concurrency,
+            )
+        )
+    except (QualityError, RuntimeError) as exc:
+        typer.echo(f"Quality mutant error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for summary in summaries:
+        typer.echo(
+            f"{summary.task_id}: candidates={summary.candidates} "
+            f"dropped_import={summary.import_dropped} "
+            f"dropped_never_caught={summary.never_caught_dropped} "
+            f"kept={summary.kept}"
+        )
+    typer.echo(
+        f"Wrote {sum(summary.kept for summary in summaries)} quality mutant(s) "
+        f"for {len(summaries)} task(s)."
+    )
 
 
 if __name__ == "__main__":

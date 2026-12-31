@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -210,7 +210,7 @@
+         return [c == '1' for c in self.as_bin()]
+ 
+     def as_bin(self):
+-        if not self.len:
++        if not (not self.len):
+             return ''
+         return f'{{0:0{self.len}b}}'.format(self.val)
+ 

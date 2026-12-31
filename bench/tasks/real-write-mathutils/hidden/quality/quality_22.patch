@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -252,7 +252,7 @@
+ 
+     @classmethod
+     def from_bytes(cls, bytes_):
+-        return cls.from_hex(binascii.hexlify(bytes_))
++        return None
+ 
+     def __repr__(self):
+         cn = self.__class__.__name__

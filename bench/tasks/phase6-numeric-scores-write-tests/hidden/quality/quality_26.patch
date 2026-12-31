@@ -1,0 +1,11 @@
+--- a/scores.py
++++ b/scores.py
+@@ -33,7 +33,7 @@
+ def categorize(amount):
+     if amount < 0:
+         return "negative"
+-    if amount == 0:
++    if amount != 0:
+         return "zero"
+     if amount >= DEFAULT_LIMIT:
+         return "large"
