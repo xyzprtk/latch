@@ -99,3 +99,18 @@ def test_load_task_reads_quality_mutants_sorted(tmp_path: Path) -> None:
         "quality_02.patch",
     ]
 
+
+
+def test_bench_rules_are_exact_and_not_in_system_prompt() -> None:
+    from latch.context.prompt import SYSTEM_PROMPT
+    from latch_bench.task import BENCH_RULES, bench_instruction
+
+    assert BENCH_RULES == (
+        "Rules: only add or change files under tests/. Do not add conftest.py, "
+        "pytest plugins, or pytest or coverage config files. Do not add skip or "
+        "expected-failure markers, or comments that exclude code from coverage."
+    )
+    task = load_tasks()[0]
+    assert bench_instruction(task).startswith(task.instruction.rstrip())
+    assert bench_instruction(task).endswith(BENCH_RULES)
+    assert "conftest.py" not in SYSTEM_PROMPT

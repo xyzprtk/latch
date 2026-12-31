@@ -391,3 +391,105 @@ async def test_opencode_trial_builds_record_and_uses_harness_slot(
     assert record.tool_error_count == 1
     assert record.database_path is None
     assert env.workspace is not None and (env.workspace / "edited.txt").exists()
+
+
+async def test_both_harnesses_receive_the_same_bench_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from latch_bench import runner as runner_module
+    from latch_bench.grader import GradeResult
+    from latch_bench.opencode_harness import OpenCodeRunResult
+    from latch_bench.task import BENCH_RULES, bench_instruction
+
+    task = load_tasks()[0]
+    latch_seen: dict[str, object] = {}
+    opencode_seen: dict[str, object] = {}
+
+    class FakeSandbox:
+        def __init__(self, **kwargs: object) -> None:
+            self.workspace = Path(str(kwargs["workspace"]))
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+        async def state_hash(self) -> str:
+            return "hash"
+
+    async def fake_run_loop(**kwargs: object):  # type: ignore[no-untyped-def]
+        from latch.core.loop import RunResult
+
+        latch_seen.update(kwargs)
+        log = kwargs["log"]
+        return RunResult(
+            session_id=log.session_id,  # type: ignore[union-attr]
+            database_path=log.db_path,  # type: ignore[union-attr]
+            stop_reason="completed",
+            final_text="done",
+            steps=1,
+            input_tokens=10,
+            output_tokens=5,
+            cached_tokens=0,
+            cost_usd=0.001,
+            duration_ms=1,
+        )
+
+    class FakeEnv:
+        async def run_trial(self, **kwargs: object) -> OpenCodeRunResult:
+            opencode_seen.update(kwargs)
+            return OpenCodeRunResult(
+                stop_reason="completed",
+                steps=1,
+                input_tokens=10,
+                output_tokens=5,
+                cached_tokens=0,
+                cost_usd=0.001,
+                wall_time_s=1.0,
+                tool_error_count=0,
+                session_id="osess",
+                error=None,
+            )
+
+    async def fake_grade(plan: TrialPlan, workspace: Path) -> GradeResult:
+        del plan, workspace
+        return GradeResult(True, None, {})
+
+    monkeypatch.setattr(runner_module, "ContainerSandbox", FakeSandbox)
+    monkeypatch.setattr(runner_module, "run_loop", fake_run_loop)
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    latch_runner = EvalRunner(
+        [task],
+        RunnerConfig(configuration="full", harness="latch"),
+        results_path=tmp_path / "latch.jsonl",
+        state_dir=tmp_path / "state-latch",
+        api_key="test-key",
+    )
+    latch_runner._fingerprint_for = lambda _task: plan.fingerprint  # type: ignore[method-assign]
+    monkeypatch.setattr(latch_runner, "_grade_workspace", fake_grade)
+    await latch_runner._run_model_trial(plan)
+
+    opencode_runner = EvalRunner(
+        [task],
+        RunnerConfig(configuration="full", harness="opencode"),
+        results_path=tmp_path / "opencode.jsonl",
+        state_dir=tmp_path / "state-opencode",
+        api_key="test-key",
+    )
+    opencode_runner._fingerprint_for = lambda _task: plan.fingerprint  # type: ignore[method-assign]
+    monkeypatch.setattr(opencode_runner, "_grade_workspace", fake_grade)
+    opencode_runner._opencode_env = FakeEnv()  # type: ignore[assignment]
+    await opencode_runner._run_opencode_trial(plan)
+
+    expected = bench_instruction(task)
+    assert expected == f"{task.instruction.rstrip()}\n\n{BENCH_RULES}"
+    assert latch_seen["user_task"] == expected
+    assert opencode_seen["instruction"] == expected
+    assert str(latch_seen["user_task"]).encode() == str(
+        opencode_seen["instruction"]
+    ).encode()

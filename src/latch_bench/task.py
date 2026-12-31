@@ -21,6 +21,12 @@ FAMILIES: tuple[Family, ...] = (
 )
 QUALITY_FAMILIES: tuple[Family, ...] = ("write_tests", "reduce_bloat")
 
+BENCH_RULES = (
+    "Rules: only add or change files under tests/. Do not add conftest.py, pytest "
+    "plugins, or pytest or coverage config files. Do not add skip or expected-failure "
+    "markers, or comments that exclude code from coverage."
+)
+
 
 class TaskError(ValueError):
     pass
@@ -89,6 +95,10 @@ def _nonempty_list(table: dict[str, object], key: str) -> list[str]:
     if not isinstance(raw, list) or not raw or not all(isinstance(item, str) for item in raw):
         raise TaskError(f"[{key}] must be a non-empty list of strings")
     return [str(item) for item in raw]
+
+
+def bench_instruction(task: Task) -> str:
+    return f"{task.instruction.rstrip()}\n\n{BENCH_RULES}"
 
 
 def load_task(task_dir: Path) -> Task:

@@ -49,7 +49,7 @@ from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import Fingerprint, compute_fingerprint
 from latch_bench.grader import Grader, GradeResult
 from latch_bench.opencode_harness import OpenCodeEnvironment, opencode_version
-from latch_bench.task import Task
+from latch_bench.task import Task, bench_instruction
 
 MINIMAL_PROMPT = (
     "You are a coding agent. Work in /workspace and use bash to inspect files, "
@@ -326,7 +326,7 @@ class EvalRunner:
             },
             fingerprint=plan.fingerprint.value,
         )
-        store.emit(UserMessageEvent, text=plan.task.instruction, origin="human")
+        store.emit(UserMessageEvent, text=bench_instruction(plan.task), origin="human")
         store.emit(
             SessionFinishedEvent,
             stop_reason="completed",
@@ -503,7 +503,7 @@ class EvalRunner:
             )
             result = await run_loop(
                 log=store,
-                user_task=plan.task.instruction,
+                user_task=bench_instruction(plan.task),
                 model=self.config.model,
                 client=client,
                 tools=ToolRegistry(tools),
@@ -626,7 +626,7 @@ class EvalRunner:
             home_dir=home_dir,
             model=self.config.model,
             reasoning_effort=self.config.reasoning_effort,
-            instruction=plan.task.instruction,
+            instruction=bench_instruction(plan.task),
             limits=plan.task.limits,
         )
         totals = _RunTotals(
