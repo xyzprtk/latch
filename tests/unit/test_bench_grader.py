@@ -375,3 +375,30 @@ def test_parse_junit_counts_collection_errors() -> None:
         "<testcase name='d'><skipped/></testcase></testsuite>"
     )
     assert _parse_junit(xml) == (4, 1, 1, 1, 1)
+
+
+def test_parse_junit_keeps_per_test_ids_with_duplicates_and_params() -> None:
+    from latch_bench.grader import _parse_junit_results
+
+    xml = (
+        "<testsuite>"
+        "<testcase classname='tests.test_x' name='test_a'/>"
+        "<testcase classname='tests.test_x' name='test_a'>"
+        "<failure message='bad'/></testcase>"
+        "<testcase classname='tests.test_x' name='test_param[one]'>"
+        "<error message='boom'/></testcase>"
+        "<testcase classname='tests.test_x' name='test_param[two]'>"
+        "<skipped/></testcase>"
+        "<testcase classname='' name='tests.test_broken'>"
+        "<error message='collection'/></testcase>"
+        "</testsuite>"
+    )
+    total, passed, failed, errors, skipped, results = _parse_junit_results(xml)
+    assert (total, passed, failed, errors, skipped) == (5, 1, 1, 2, 1)
+    assert results == {
+        "tests.test_x::test_a": "passed",
+        "tests.test_x::test_a#2": "failed",
+        "tests.test_x::test_param[one]": "error",
+        "tests.test_x::test_param[two]": "skipped",
+        "::tests.test_broken": "error",
+    }

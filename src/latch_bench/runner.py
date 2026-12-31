@@ -130,6 +130,7 @@ class TrialRecord(BaseModel):
     recorded_at: datetime
     regraded_at: datetime | None = None
     regrade_commit: str | None = None
+    quality: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

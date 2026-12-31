@@ -62,7 +62,7 @@ from latch.tools.search import GrepTool, ListFilesTool
 from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import FingerprintError
-from latch_bench.quality import QualityError, make_quality_mutants
+from latch_bench.quality import QualityError, make_quality_mutants, score_file
 from latch_bench.regrade import RegradeError, regrade_file
 from latch_bench.report import render_html, render_markdown
 from latch_bench.runner import (
@@ -1278,6 +1278,46 @@ def eval_make_quality_mutants(
         f"Wrote {sum(summary.kept for summary in summaries)} quality mutant(s) "
         f"for {len(summaries)} task(s)."
     )
+
+
+@eval_app.command("quality")
+def eval_quality(
+    out: Annotated[
+        Path, typer.Option("--out", help="Write scored records to this path.")
+    ],
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 2,
+) -> None:
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    def on_progress(done: int, total: int) -> None:
+        if done == 1 or done == total or done % 25 == 0:
+            typer.echo(f"Scored {done}/{total} trial(s)")
+
+    try:
+        records = asyncio.run(
+            score_file(
+                results,
+                out,
+                tasks=tasks,
+                concurrency=concurrency,
+                on_progress=on_progress,
+            )
+        )
+    except (QualityError, RuntimeError) as exc:
+        typer.echo(f"Quality error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    scored = sum(1 for record in records if record.quality is not None)
+    typer.echo(f"Scored {scored} trial(s); wrote {len(records)} to {out}")
 
 
 if __name__ == "__main__":
