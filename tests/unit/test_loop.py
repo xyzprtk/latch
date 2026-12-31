@@ -128,6 +128,8 @@ async def _run(
     permissions: PermissionPolicy | None = None,
     context_config: ContextConfig | None = None,
     doom_loop_enabled: bool = True,
+    max_output_tokens: int = 256,
+    user_task: str = "do the thing",
 ) -> tuple[RunResult, list[Event], ScriptedModel]:
     log = SessionStore(tmp_path / "latch.db", session_id="s1")
     active_sandbox = sandbox or LocalSandbox(tmp_path / "workspace")
@@ -142,7 +144,7 @@ async def _run(
         )
     result = await run_loop(
         log=log,
-        user_task="do the thing",
+        user_task=user_task,
         model="deepseek-v4.1-flash",
         client=client,
         tools=registry or ToolRegistry([EchoTool()]),
@@ -152,7 +154,7 @@ async def _run(
         system_prompt=SYSTEM_PROMPT,
         limits=limits or Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
         config_snapshot={"model": "deepseek-v4.1-flash"},
-        max_output_tokens=256,
+        max_output_tokens=max_output_tokens,
         on_text=on_text,
         clock=clock,
         context_config=context_config,
@@ -1386,3 +1388,19 @@ async def test_reasoning_effort_is_sent_on_model_requests(tmp_path: Path) -> Non
         reasoning_effort="max",
     )
     assert scripted.requests[0].reasoning_effort == "max"
+
+
+@pytest.mark.asyncio
+async def test_small_window_caps_reply_limit_and_uses_it_for_input_room(
+    tmp_path: Path,
+) -> None:
+    result, events, scripted = await _run(
+        tmp_path,
+        [ScriptedReply(text="ok", usage=TokenUsage(input_tokens=100, output_tokens=1))],
+        context_config=ContextConfig(window_tokens=9000, compact_enabled=False),
+        max_output_tokens=8192,
+        user_task="x" * 12000,
+    )
+    assert result.stop_reason == "completed"
+    assert scripted.requests[0].max_output_tokens == 2250
+    assert not any(isinstance(event, ErrorEvent) for event in events)

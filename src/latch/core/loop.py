@@ -330,6 +330,10 @@ async def run_loop(
     snapshot = dict(config_snapshot or {})
     policy = permissions or PermissionPolicy.headless()
     context = ContextManager(context_config)
+    if max_output_tokens is not None:
+        max_output_tokens = min(
+            max_output_tokens, context.config.window_tokens // 4
+        )
     changed_files: set[str] = set()
     tests_run: list[str] = []
     failure_window: deque[tuple[str, str, str]] = deque(maxlen=DOOM_LOOP_WINDOW)
