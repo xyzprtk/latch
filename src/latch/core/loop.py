@@ -882,7 +882,12 @@ async def run_loop(
                     changed_files.add(path_value)
             if call.name == "run_tests" and tool_result.content:
                 tests_run.append(tool_result.content.splitlines()[0][:120])
-            if doom_loop_enabled and not sandbox_failed and not cancelled_stop:
+            if (
+                doom_loop_enabled
+                and not sandbox_failed
+                and not cancelled_stop
+                and not timed_out_stop
+            ):
                 new_workspace_hash = await sandbox.state_hash()
                 if new_workspace_hash != current_workspace_hash:
                     current_workspace_hash = new_workspace_hash
