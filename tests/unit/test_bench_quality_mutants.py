@@ -337,3 +337,12 @@ def test_cli_make_quality_mutants_prints_summary(
         "force": True,
         "concurrency": 3,
     }
+
+
+def test_import_check_hides_the_host_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LATCH_TEST_MARKER", "present")
+    source = "import os\nassert 'LATCH_TEST_MARKER' not in os.environ\n"
+
+    assert _module_imports(source, "sample.py")

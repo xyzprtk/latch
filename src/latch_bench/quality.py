@@ -80,8 +80,7 @@ def _module_imports(source: str, relative_path: str) -> bool:
         target = Path(temp_dir) / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(source, encoding="utf-8")
-        env = os.environ.copy()
-        env["PYTHONPATH"] = temp_dir
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": temp_dir}
         try:
             result = subprocess.run(
                 [
