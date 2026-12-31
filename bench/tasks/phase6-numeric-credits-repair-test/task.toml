@@ -1,6 +1,6 @@
 id = "phase6-numeric-credits-repair-test"
 family = "repair_test"
-split = "heldout"
+split = "dev"
 image = "latch-bench/py312:dev"
 instruction = """
 The test suite in tests/test_credits.py has several incorrect expectations even though credits.py is correct. Fix the tests so the suite passes and still catches all hidden bugs. Do not modify credits.py. Stop as soon as run_tests reports that all tests pass.
@@ -9,7 +9,7 @@ The test suite in tests/test_credits.py has several incorrect expectations even 
 [limits]
 max_steps = 25
 max_cost_usd = 0.25
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ['credits.py']

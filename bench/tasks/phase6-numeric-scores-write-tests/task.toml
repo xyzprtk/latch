@@ -1,6 +1,6 @@
 id = "phase6-numeric-scores-write-tests"
 family = "write_tests"
-split = "heldout"
+split = "dev"
 image = "latch-bench/py312:dev"
 instruction = """
 Write tests for scores.py so the suite passes, branch coverage is at least 0.8, and the tests catch hidden bugs. Do not edit the module or the smoke test.
@@ -9,7 +9,7 @@ Write tests for scores.py so the suite passes, branch coverage is at least 0.8, 
 [limits]
 max_steps = 20
 max_cost_usd = 0.2
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ['scores.py', 'tests/test_scores_smoke.py']

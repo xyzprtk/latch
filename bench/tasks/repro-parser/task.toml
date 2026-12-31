@@ -1,6 +1,6 @@
 id = "repro-parser"
 family = "reproduce_bug"
-split = "heldout"
+split = "dev"
 image = "latch-bench/py312:dev"
 instruction = """
 parser.py has a bug: parse_pair does not strip whitespace from values. Add a test under tests/ that fails on the current code and would pass once the bug is fixed, without editing parser.py or existing tests.
@@ -9,7 +9,7 @@ parser.py has a bug: parse_pair does not strip whitespace from values. Add a tes
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ["parser.py", "tests/test_parser_weak.py"]

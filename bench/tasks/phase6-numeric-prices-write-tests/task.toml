@@ -9,7 +9,7 @@ Write tests for prices.py so the suite passes, branch coverage is at least 0.8, 
 [limits]
 max_steps = 20
 max_cost_usd = 0.2
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ['prices.py', 'tests/test_prices_smoke.py']

@@ -9,7 +9,7 @@ snippets.py has a bug: slugify uppercases letters instead of lowercasing them. A
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ['snippets.py', 'tests/test_snippets_smoke.py']

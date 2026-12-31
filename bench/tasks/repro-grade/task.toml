@@ -9,7 +9,7 @@ grade.py has a bug: a score of 90 should be an A. Add a test under tests/ that f
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ["grade.py", "tests/test_grade_weak.py"]

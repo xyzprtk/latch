@@ -13,7 +13,7 @@ def test_load_all_tasks_has_expected_shape() -> None:
     counts = Counter(task.family for task in tasks)
     for family in FAMILIES:
         assert counts[family] == 8
-    assert {task.split for task in tasks} == {"dev", "heldout"}
+    assert {task.split for task in tasks} == {"dev"}
     assert len({task.id for task in tasks}) == 40
     for task in tasks:
         if task.family == "reproduce_bug":
@@ -33,6 +33,7 @@ def test_load_all_tasks_has_expected_shape() -> None:
     assert len(long_tasks) >= 2
     assert all(1000 <= task.limits.context_window_tokens <= 15000 for task in long_tasks)
     assert all(task.limits.max_steps >= 30 for task in long_tasks)
+    assert {task.limits.timeout_s for task in tasks} == {240.0, 360.0, 600.0}
     real_tasks = [task for task in tasks if task.source_url is not None]
     assert len(real_tasks) == 8
     assert all(task.source_commit and task.license for task in real_tasks)
@@ -114,3 +115,21 @@ def test_bench_rules_are_exact_and_not_in_system_prompt() -> None:
     assert bench_instruction(task).startswith(task.instruction.rstrip())
     assert bench_instruction(task).endswith(BENCH_RULES)
     assert "conftest.py" not in SYSTEM_PROMPT
+
+
+def test_load_task_still_accepts_heldout_split(tmp_path: Path) -> None:
+    task_dir = tmp_path / "heldout-task"
+    workspace = task_dir / "workspace"
+    hidden = task_dir / "hidden"
+    workspace.mkdir(parents=True)
+    hidden.mkdir(parents=True)
+    (workspace / "source.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (hidden / "reference.patch").write_text("# reference\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        'id = "heldout-task"\nfamily = "write_tests"\nsplit = "heldout"\n'
+        'image = "img"\ninstruction = "do it"\n[protected]\n'
+        'paths = ["source.py"]\n[grader]\nmin_coverage = 0.8\n'
+        "min_mutants_killed = 0.8\n",
+        encoding="utf-8",
+    )
+    assert load_task(task_dir).split == "heldout"

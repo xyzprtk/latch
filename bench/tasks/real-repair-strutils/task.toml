@@ -15,7 +15,7 @@ files = ['strutils.py']
 [limits]
 max_steps = 25
 max_cost_usd = 0.25
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ['strutils.py', 'LICENSE']

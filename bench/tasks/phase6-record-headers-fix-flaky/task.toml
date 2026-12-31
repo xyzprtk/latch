@@ -9,7 +9,7 @@ The tests in tests/ are flaky because they depend on test order. Make the suite 
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ['headers.py']

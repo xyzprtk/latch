@@ -1,6 +1,6 @@
 id = "phase6-record-options-reproduce-bug"
 family = "reproduce_bug"
-split = "heldout"
+split = "dev"
 image = "latch-bench/py312:dev"
 instruction = """
 options.py has a bug: filter_tags matches suffixes instead of prefixes. Add a test under tests/ that fails on the current code and would pass once the bug is fixed, without editing options.py or existing tests.
@@ -9,7 +9,7 @@ options.py has a bug: filter_tags matches suffixes instead of prefixes. Add a te
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ['options.py', 'tests/test_options_smoke.py']

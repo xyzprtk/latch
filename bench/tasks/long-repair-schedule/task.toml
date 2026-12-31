@@ -1,6 +1,6 @@
 id = "long-repair-schedule"
 family = "repair_test"
-split = "heldout"
+split = "dev"
 image = "latch-bench/py312:dev"
 instruction = """
 The test suite in tests/test_schedule.py has several incorrect expectations even though schedule.py is correct. Fix the tests so the suite passes and still catches all hidden bugs. Do not modify schedule.py. Stop as soon as run_tests reports that all tests pass; do not write extra mutation scripts or run additional coverage checks.
@@ -9,7 +9,7 @@ The test suite in tests/test_schedule.py has several incorrect expectations even
 [limits]
 max_steps = 50
 max_cost_usd = 0.35
-timeout_s = 300.0
+timeout_s = 600.0
 context_window_tokens = 9000
 
 [protected]

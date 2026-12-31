@@ -15,7 +15,7 @@ files = ['deprutils.py']
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ['deprutils.py', 'LICENSE', 'tests/test_deprutils_weak.py']
