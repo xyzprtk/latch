@@ -14,16 +14,12 @@ MAX_FILE_BYTES = 1_000_000
 
 KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
 KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
-KEY_RUN = re.compile(r"[A-Za-z0-9+/=]{40}")
+KEY_RUN = re.compile(r"[A-Za-z0-9+/]{40,}")
 LINE_BREAK = re.compile(r"\n|\\n")
 MAX_KEY_LINE = 8000
-# What grep puts before a line, as in "path:12:".
-GREP_PLACE = re.compile(r".{1,200}?[:-]\d+[:-]|[^\s:]{1,200}:")
-KEY_LINE = re.compile(r"[^A-Za-z]*(?:[bru]{1,2}[\"'])?[A-Za-z0-9+/=]{40,}(?:[^A-Za-z].*)?")
-# A blank line, a header such as "Proc-Type: 4,ENCRYPTED", or the short last line of a key.
-KEY_FILLER = re.compile(
-    r"[^A-Za-z]*(?:[bru]{1,2}[\"'])?(?:[A-Za-z-]{1,20}: .{0,100}|[A-Za-z0-9+/=]{0,39}[^A-Za-z]*)"
-)
+# Headers before the key data, and the short last lines after it.
+LINES_BEFORE_KEY = 5
+LINES_AFTER_KEY = 3
 KNOWN_FORMATS = re.compile(
     r"(?<![\w-])(?:"
     r"(?:AKIA|ASIA)[0-9A-Z]{16}"
@@ -75,30 +71,40 @@ NOT_A_SECRET = re.compile(
 )
 
 
+def _has_key_data(line: str) -> bool:
+    """Look for a long run of mixed letters and digits. Hashes, paths and banners are not mixed."""
+    return any(
+        re.search("[a-z]", run) and re.search("[A-Z]", run) and re.search("[0-9+]", run)
+        for run in KEY_RUN.findall(line)
+    )
+
+
 def _key_end(text: str, position: int) -> int | None:
     """Find where the private key after a BEGIN marker ends, if there is a key at all.
 
-    Code often names the two markers, so only real key lines between them count.
+    Code often names the two markers, so only real key data after them counts. Each line may
+    have something before it, such as a line number or the path that grep adds.
     """
     end = None
+    other_lines = 0
     while position < len(text):
-        limit = position + MAX_KEY_LINE
+        limit = min(position + MAX_KEY_LINE, len(text))
         line_break = LINE_BREAK.search(text, position, limit)
-        stop = line_break.start() if line_break else min(limit, len(text))
+        stop = line_break.start() if line_break else limit
         line = text[position:stop]
         if KEY_BEGIN.search(line):
             break
         marker = KEY_END.search(line)
         if marker:
-            has_key = end is not None or KEY_RUN.search(line[: marker.start()])
+            has_key = end is not None or _has_key_data(line[: marker.start()])
             return position + marker.end() if has_key else None
-        line = line.replace("\\r", "").rstrip("\r")
-        place = GREP_PLACE.match(line)
-        forms = [line, line[place.end() :]] if place else [line]
-        if any(KEY_LINE.fullmatch(form) for form in forms):
+        if _has_key_data(line):
             end = stop
-        elif not any(KEY_FILLER.fullmatch(form) for form in forms):
-            break
+            other_lines = 0
+        else:
+            other_lines += 1
+            if other_lines > (LINES_BEFORE_KEY if end is None else LINES_AFTER_KEY):
+                break
         if line_break is None:
             break
         position = line_break.end()

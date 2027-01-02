@@ -70,12 +70,31 @@ def test_a_key_without_its_end_is_hidden(numbered: bool) -> None:
     assert "MIIE" not in Redactor()(text)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# " + "=" * 70,
+        "/" * 70,
+        "SHA = '18d3fcf0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4'",
+        "path = 'src/some/very/long/path/to/a/folder/with/many/parts/inside'",
+    ],
+)
+def test_ordinary_lines_after_a_key_marker_stay(line: str) -> None:
+    code = f'BEGIN = "-----BEGIN PRIVATE KEY-----"\n{line}\nEND = "-----END PRIVATE KEY-----"\n'
+    assert Redactor()(code) == code
+
+
 @pytest.mark.parametrize("ended", [True, False])
 @pytest.mark.parametrize(
     ("before", "after"),
     [
         ("tests/test-tls 2.py:{}: ", ""),
         ("test_tls.py-{}-", ""),
+        ("tests/tls-1-2/keys.py:{}: ", ""),
+        ("certs-2024-01/my keys.py-{}-", ""),
+        ("my tests/keys.py:", ""),
+        ("key += '", "'"),
+        ("<line>", "</line>"),
         ("test_tls.py:", ""),
         ('    b"', '\\n"'),
         ("test_tls.py:{}:     '", "\\n'"),
@@ -92,6 +111,14 @@ def test_a_key_is_hidden_when_each_line_has_a_prefix(
         assert "MIIE" not in hidden
         assert hidden.endswith("next = 1")
         assert ("lastLine" not in hidden) or not ended
+
+
+def test_only_the_key_itself_is_hidden() -> None:
+    marker = "-----BEGIN PRIVATE KEY-----"
+    key = f"{marker}\n{KEY_BODY}-----END PRIVATE KEY-----"
+    assert Redactor()(f"B = '{marker}'\n{key}") == f"B = '{marker}'\n{HIDDEN}"
+    first_lines = "\n".join(key.splitlines()[:3] + ["next = 1"])
+    assert Redactor()(json.dumps(first_lines)) == f'"{HIDDEN}\\nnext = 1"'
 
 
 def test_key_markers_in_code_hide_nothing() -> None:
@@ -197,7 +224,7 @@ def test_hiding_is_fast_on_large_text() -> None:
         "-----BEGIN PRIVATE KEY-----" + ("a" * 39 + "\n") * 7_000,
         "-----BEGIN PRIVATE KEY-----" + ("a" * 64 + "\n") * 4_000,
         ("-----BEGIN PRIVATE KEY-----" + "\n1:1:" * 60) * 800,
-        ("-----BEGIN PRIVATE KEY-----" + "\nA: b" * 9) * 800,
+        ("-----BEGIN PRIVATE KEY-----\n" + "- " * 3_990 + "x y\n") * 60,
     ]
     start = time.perf_counter()
     for text in texts:
