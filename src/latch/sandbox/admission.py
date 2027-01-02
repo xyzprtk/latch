@@ -215,8 +215,9 @@ def _candidates(source: Path) -> tuple[list[str], list[str]]:
             raise WorkspaceError(f"{exc} (repository: {display_name(str(repository))})") from exc
         if top != str(repository.parent):
             raise WorkspaceError(
-                f"Git does not use {display_name(str(repository))} for this folder, but the "
-                f"repository in {display_name(top)}. If the first one is left over, remove it."
+                f"Git uses {display_name(top)} for this folder, not "
+                f"{display_name(str(repository))}. Check that .git entry and its core.worktree "
+                "setting."
             )
         if listed or repository.parent == source or not _is_ignored_folder(source):
             return listed, ignored
