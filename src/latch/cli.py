@@ -233,7 +233,7 @@ def _print_blocked(console: Console, outcome: TaskOutcome, source: Path) -> None
 
 def _exit_on_usage_limit(outcome: TaskOutcome) -> None:
     if outcome.result.usage_limit is not None:
-        typer.echo(f"OpenCode Go usage limit reached: {outcome.result.usage_limit}", err=True)
+        typer.echo(outcome.result.usage_limit, err=True)
         raise typer.Exit(code=1)
 
 

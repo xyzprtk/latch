@@ -67,7 +67,7 @@ def describe_blocked(
     if by_hand:
         lines += [
             f"Merge by hand: {', '.join(display_name(name) for name in by_hand)}",
-            "Your edits to these files overlap with Latch's, or a link is involved. "
+            "Your edits to these files overlap with Latch's, or a link or folder is in the way. "
             "They are not in the patch.",
             f"Session copy: {paths.workspace}",
         ]

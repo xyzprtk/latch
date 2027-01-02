@@ -1,6 +1,8 @@
 import json
 import os
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -240,3 +242,97 @@ def test_folder_replaced_by_a_link_is_not_deleted_by_the_patch(tmp_path: Path) -
     (paths.workspace / "pkg").rmdir()
     (paths.workspace / "pkg").symlink_to("missing")
     assert diff_workspace(paths, source) == ("", ["pkg", "pkg/a.py"], ["pkg", "pkg/a.py"])
+
+
+def _tree(root: Path) -> dict[str, str]:
+    return {
+        path.relative_to(root).as_posix(): path.read_text()
+        for path in root.rglob("*")
+        if path.is_file() and ".git" not in path.parts
+    }
+
+
+def _shape(tmp_path: Path, files: dict[str, str]) -> tuple[Path, SessionPaths]:
+    source = tmp_path / "source"
+    for name, text in {**files, "other.py": "o = 1\n"}.items():
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text(text)
+    paths = create_session_workspace(source, tmp_path / "state", "s1")
+    (paths.workspace / "other.py").write_text("o = 2\n")
+    return source, paths
+
+
+def _file_to_folder(workspace: Path) -> None:
+    (workspace / "data").unlink()
+    (workspace / "data").mkdir()
+    (workspace / "data" / "a.json").write_text("{}\n")
+
+
+def _folder_to_file(workspace: Path) -> None:
+    shutil.rmtree(workspace / "data")
+    (workspace / "data").write_text("flat\n")
+
+
+@pytest.mark.parametrize(
+    ("files", "change"),
+    [({"data": "x\n"}, _file_to_folder), ({"data/a.json": "x\n"}, _folder_to_file)],
+)
+def test_file_and_folder_can_swap_places(
+    tmp_path: Path, files: dict[str, str], change: Callable[[Path], None]
+) -> None:
+    source, paths = _shape(tmp_path, files)
+    change(paths.workspace)
+    _, _, by_hand = diff_workspace(paths, source)
+    assert by_hand == []
+    assert _apply_by_hand(source, paths) == 0
+    assert _tree(source) == _tree(paths.workspace)
+    accept_applied_changes(paths, source)
+    assert diff_workspace(paths, source) == ("", [], [])
+    assert _tree(paths.base) == _tree(paths.workspace)
+
+
+@pytest.mark.parametrize(
+    ("files", "change", "edited", "expected"),
+    [
+        ({"data": "x\n"}, _file_to_folder, "data", ["data", "data/a.json"]),
+        ({"data/a.json": "x\n"}, _folder_to_file, "data/a.json", ["data", "data/a.json"]),
+        ({"data/a.json": "x\n"}, _folder_to_file, "data/mine", ["data", "data/a.json"]),
+        ({"data/a.json": "x\n"}, _folder_to_file, "data/sub/mine", ["data", "data/a.json"]),
+    ],
+)
+def test_user_edit_in_the_way_of_a_swap_does_not_block_other_files(
+    tmp_path: Path,
+    files: dict[str, str],
+    change: Callable[[Path], None],
+    edited: str,
+    expected: list[str],
+) -> None:
+    source, paths = _shape(tmp_path, files)
+    change(paths.workspace)
+    (source / edited).parent.mkdir(exist_ok=True)
+    (source / edited).write_text("user\n")
+    before = _tree(source)
+    _, _, by_hand = diff_workspace(paths, source)
+    assert by_hand == expected
+    assert _apply_by_hand(source, paths) == 0
+    assert _tree(source) == {**before, "other.py": "o = 2\n"}
+
+
+def test_change_undone_in_a_failed_turn_is_dropped_from_the_saved_patch(tmp_path: Path) -> None:
+    source, paths = _shape(tmp_path, {})
+    diff_workspace(paths, source)
+    accept_applied_changes(paths, source)
+    (paths.workspace / "other.py").write_text("o = 1\n")
+    accept_applied_changes(paths, source)
+    assert paths.patch.read_text() == ""
+
+
+def test_new_file_applied_during_a_turn_and_then_undone_is_reported(tmp_path: Path) -> None:
+    source, paths = _shape(tmp_path, {})
+    (paths.workspace / "new.py").write_text("n = 1\n")
+    diff_workspace(paths, source)
+    accept_applied_changes(paths, source)
+    assert _apply_by_hand(source, paths) == 0
+    (paths.workspace / "new.py").unlink()
+    _, changed, by_hand = diff_workspace(paths, source)
+    assert (changed, by_hand) == (["new.py"], ["new.py"])

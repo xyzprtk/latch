@@ -90,6 +90,8 @@ def _file_state(root: Path, relative: str) -> FileState | None:
         return FileState(link=os.readlink(path))
     if stat.S_ISREG(info.st_mode):
         return FileState(sha256=_sha256(path), executable=bool(info.st_mode & stat.S_IXUSR))
+    if stat.S_ISDIR(info.st_mode):
+        return None
     return FileState()
 
 
@@ -367,6 +369,8 @@ def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
         if session == _file_state(paths.base, relative):
             continue
         base = paths.base / relative
+        if base.is_dir() and not base.is_symlink():
+            shutil.rmtree(base)
         base.unlink(missing_ok=True)
         manifest.pop(relative, None)
         if session is not None and session.sha256 is not None:
@@ -377,6 +381,30 @@ def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
             base.symlink_to(session.link)
     _write_manifest(paths, manifest)
     _write_touched(paths, touched)
+    diff_workspace(paths, original_dir)
+
+
+def _stays_in_the_way(
+    original_dir: Path, relative: str, merges: dict[str, _Merged | None]
+) -> bool:
+    """Check whether a new file needs a path that the patch does not free."""
+
+    def is_deleted(path: Path) -> bool:
+        merged = merges.get(path.relative_to(original_dir).as_posix())
+        return merged is not None and merged.new is None
+
+    target = original_dir / relative
+    for parent in target.parents:
+        if parent == original_dir:
+            break
+        if os.path.lexists(parent) and not parent.is_dir() and not is_deleted(parent):
+            return True
+    if not target.is_dir():
+        return False
+    return any(
+        not folders and not files or any(not is_deleted(Path(root, name)) for name in files)
+        for root, folders, files in os.walk(target)
+    ) or any(path.is_symlink() for path in target.rglob("*"))
 
 
 def diff_workspace(
@@ -385,13 +413,11 @@ def diff_workspace(
     """Save a patch that adds the session's changes to the original as it is now.
 
     Returns the patch, all changed files, and those left out of the patch because they
-    need a person: the user's edits overlap, or a link is involved.
+    need a person: the user's edits overlap, or a link or a folder is in the way.
     """
     original_dir = Path(original_dir)
     touched = _read_touched(paths)
-    chunks: list[str] = []
-    changed: list[str] = []
-    by_hand: list[str] = []
+    merges: dict[str, _Merged | None] = {}
     for relative in sorted({*walk(paths.base), *walk(paths.workspace), *touched}):
         session = _file_state(paths.workspace, relative)
         undone = session == _file_state(paths.base, relative)
@@ -402,15 +428,24 @@ def diff_workspace(
         merged = None if undone else _merge(paths, original_dir, relative)
         if merged is not None and not merged.changes_original:
             continue
-        changed.append(relative)
-        if merged is None:
+        merges[relative] = merged
+    blocked = {
+        relative
+        for relative, merged in merges.items()
+        if merged is None
+        or merged.old is None
+        and _stays_in_the_way(original_dir, relative, merges)
+    }
+    chunks: list[str] = []
+    changed = list(merges)
+    by_hand: list[str] = []
+    for relative, merged in merges.items():
+        if merged is None or blocked & {relative, *map(str, Path(relative).parents)}:
             by_hand.append(relative)
-        else:
-            chunks.extend(
-                _file_patch(
-                    relative, merged.old, merged.new, merged.was_executable, merged.executable
-                )
-            )
+            continue
+        chunks.extend(
+            _file_patch(relative, merged.old, merged.new, merged.was_executable, merged.executable)
+        )
     patch = "".join(chunks)
     paths.patch.write_bytes(patch.encode("utf-8"))
     _write_touched(paths, touched | set(changed))

@@ -269,10 +269,10 @@ def test_users_edits_to_other_files_stay_out_of_the_patch(
 @pytest.mark.parametrize("command", COMMANDS)
 def test_usage_limit_keeps_and_shows_the_patch(source: Path, command: str) -> None:
     before = _hashes(source)
-    FakeClient.replies = [_edits()[0], UsageLimitError("limit")]
+    FakeClient.replies = [_edits()[0], UsageLimitError("usage limit reached: limit")]
     result = _invoke(command, source)
     assert result.exit_code == 1
-    assert "usage limit reached: limit" in result.output
+    assert result.output.count("usage limit reached") == 1
     assert "Not applied: the run did not finish" in result.output
     assert "git -c" in result.output
     assert "+++ b/new.txt" in _patch(source)
