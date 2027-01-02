@@ -19,6 +19,14 @@ class BudgetState:
     cached_tokens: int = 0
     cost_usd: float = 0.0
 
+    def add(
+        self, input_tokens: int, output_tokens: int, cached_tokens: int, cost_usd: float
+    ) -> None:
+        self.input_tokens += input_tokens
+        self.output_tokens += output_tokens
+        self.cached_tokens += cached_tokens
+        self.cost_usd += cost_usd
+
     def exhausted_reason(self, limits: Limits, now: float) -> StopReason | None:
         if self.steps >= limits.max_steps:
             return "max_steps"

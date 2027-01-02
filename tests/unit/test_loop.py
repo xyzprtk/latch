@@ -22,13 +22,9 @@ from latch.core.events import (
     UserMessageEvent,
 )
 from latch.core.limits import Limits
-from latch.core.loop import (
-    EMPTY_REPLY_NOTE,
-    TRUNCATED_REPLY_NOTE,
-    RunResult,
-    run_loop,
-)
+from latch.core.loop import RunResult, run_loop
 from latch.core.messages import AssistantMessage, ToolCall, ToolResultMessage, UserMessage
+from latch.core.model_turn import EMPTY_REPLY_NOTE, TRUNCATED_REPLY_NOTE
 from latch.core.session import SessionStore, read_events, rebuild_conversation
 from latch.models.base import (
     AttemptStarted,
