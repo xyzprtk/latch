@@ -1,7 +1,12 @@
+import base64
 import difflib
 import hashlib
 import json
+import os
+import re
 import shutil
+import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,8 +98,68 @@ def create_session_workspace(
     return paths
 
 
-def _is_binary(data: bytes) -> bool:
-    return b"\x00" in data[:8192]
+def _text_lines(data: bytes) -> list[str] | None:
+    """Split on newlines only, as git does. Return None when git needs a binary patch."""
+    if b"\x00" in data:
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return [line for line in re.split(r"(?<=\n)", text) if line]
+
+
+def _patch_name(prefix: str, relative: str) -> str:
+    name = f"{prefix}/{relative}"
+    if not re.search(r'[\x00-\x1f"\\\x7f\udc80-\udcff]', name):
+        return name
+    quoted = "".join(
+        chr(byte) if 32 <= byte < 127 and byte not in b'"\\' else f"\\{byte:03o}"
+        for byte in os.fsencode(name)
+    )
+    return f'"{quoted}"'
+
+
+def _blob_id(data: bytes | None) -> str:
+    if data is None:
+        return "0" * 40
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _binary_literal(data: bytes) -> Iterator[str]:
+    yield f"literal {len(data)}\n"
+    packed = zlib.compress(data)
+    for start in range(0, len(packed), 52):
+        chunk = packed[start : start + 52]
+        size = chr(ord("A") + len(chunk) - 1 if len(chunk) <= 26 else ord("a") + len(chunk) - 27)
+        yield f"{size}{base64.b85encode(chunk, pad=True).decode('ascii')}\n"
+    yield "\n"
+
+
+def _file_patch(relative: str, before: Path | None, after: Path | None) -> Iterator[str]:
+    old = before.read_bytes() if before is not None else None
+    new = after.read_bytes() if after is not None else None
+    old_name, new_name = _patch_name("a", relative), _patch_name("b", relative)
+    yield f"diff --git {old_name} {new_name}\n"
+    present = after or before
+    mode = "100755" if present is not None and os.access(present, os.X_OK) else "100644"
+    if before is None:
+        yield f"new file mode {mode}\n"
+    elif after is None:
+        yield f"deleted file mode {mode}\n"
+    old_lines, new_lines = _text_lines(old or b""), _text_lines(new or b"")
+    if old_lines is None or new_lines is None:
+        yield f"index {_blob_id(old)}..{_blob_id(new)}\nGIT binary patch\n"
+        yield from _binary_literal(new or b"")
+        yield from _binary_literal(old or b"")
+        return
+    for line in difflib.unified_diff(
+        old_lines,
+        new_lines,
+        fromfile=old_name if before is not None else "/dev/null",
+        tofile=new_name if after is not None else "/dev/null",
+    ):
+        yield line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
 
 
 def diff_workspace(paths: SessionPaths, original_dir: Path) -> tuple[str, list[str]]:
@@ -108,23 +173,9 @@ def diff_workspace(paths: SessionPaths, original_dir: Path) -> tuple[str, list[s
         if before is not None and after is not None and _sha256(before) == _sha256(after):
             continue
         changed.append(relative)
-        before_bytes = before.read_bytes() if before is not None else b""
-        after_bytes = after.read_bytes() if after is not None else b""
-        if _is_binary(before_bytes) or _is_binary(after_bytes):
-            chunks.append(f"Binary files a/{relative} and b/{relative} differ\n")
-            continue
-        before_lines = before_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
-        after_lines = after_bytes.decode("utf-8", errors="replace").splitlines(keepends=True)
-        diff = difflib.unified_diff(
-            before_lines,
-            after_lines,
-            fromfile=f"a/{relative}" if before is not None else "/dev/null",
-            tofile=f"b/{relative}" if after is not None else "/dev/null",
-            lineterm="\n",
-        )
-        chunks.append("".join(diff))
+        chunks.extend(_file_patch(relative, before, after))
     patch = "".join(chunks)
-    paths.patch.write_text(patch, encoding="utf-8")
+    paths.patch.write_bytes(patch.encode("utf-8"))
     return patch, changed
 
 

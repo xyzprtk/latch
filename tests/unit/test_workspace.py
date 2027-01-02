@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -92,3 +94,66 @@ def test_apply_can_be_repeated_after_source_is_synced(tmp_path: Path) -> None:
     (paths.workspace / "app.py").write_text("value = 4\n", encoding="utf-8")
     with pytest.raises(WorkspaceError, match="changed since session start"):
         apply_workspace(paths, source)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param({"a.py": b"x = 1\n"}, {"a.py": b"x = 2\n"}, id="edit"),
+        pytest.param({"a.py": b"x = 1"}, {"a.py": b"x = 2\n"}, id="newline added at the end"),
+        pytest.param({"a.py": b"x = 1\n"}, {"a.py": b"x = 2"}, id="newline removed at the end"),
+        pytest.param({"a.py": b"x\ny"}, {"a.py": b"z\ny"}, id="no newline on unchanged line"),
+        pytest.param({}, {"a.py": b"x = 1", "b.py": b"y = 1\n"}, id="new files"),
+        pytest.param({}, {"pkg/__init__.py": b""}, id="new empty file"),
+        pytest.param({"a.py": b""}, {}, id="deleted empty file"),
+        pytest.param({"a.py": b"x = 1"}, {}, id="deleted file"),
+        pytest.param({"a.py": b""}, {"a.py": b"x = 1\n"}, id="empty file filled"),
+        pytest.param({"a.py": b"x = 1\n"}, {"a.py": b""}, id="file emptied"),
+        pytest.param({"a.py": b"x\r\ny\r\n"}, {"a.py": b"x\r\nz\r\n"}, id="windows lines"),
+        pytest.param(
+            {"a.py": b"x\x0cy\rz\xe2\x80\xa8w\n"}, {"a.py": b"x\x0cy\rq\n"}, id="odd line breaks"
+        ),
+        pytest.param({"a.py": b"caf\xe9\n"}, {"a.py": b"caf\xe8\n"}, id="not utf-8"),
+        pytest.param(
+            {"a.bin": bytes(range(256)) * 3, "gone.bin": b"\0\1"},
+            {"a.bin": bytes(range(255)) * 3, "new.bin": b"\0" * 53},
+            id="binary",
+        ),
+        pytest.param({}, {'my "odd"\n\u00e9 file.py': b"x\n"}, id="odd file name"),
+        pytest.param({"my file.py": b"x\n"}, {"my file.py": b"y\n"}, id="space in file name"),
+    ],
+)
+def test_git_can_apply_the_patch_exactly(
+    tmp_path: Path, before: dict[str, bytes], after: dict[str, bytes]
+) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    for name, data in before.items():
+        (source / name).write_bytes(data)
+    paths = create_session_workspace(source, tmp_path / "state", "s1")
+    for name in before.keys() - after.keys():
+        (paths.workspace / name).unlink()
+    for name, data in after.items():
+        (paths.workspace / name).parent.mkdir(exist_ok=True)
+        (paths.workspace / name).write_bytes(data)
+
+    diff_workspace(paths, source)
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "-C", str(source), "apply", str(paths.patch)], check=True)
+
+    result = {
+        path.relative_to(source).as_posix(): path.read_bytes()
+        for path in source.rglob("*")
+        if path.is_file() and ".git" not in path.parts
+    }
+    assert result == after
+
+
+def test_patch_keeps_the_executable_bit_of_a_new_file(tmp_path: Path) -> None:
+    source = _source(tmp_path)
+    paths = create_session_workspace(source, tmp_path / "state", "s1")
+    (paths.workspace / "run.sh").write_text("true\n", encoding="utf-8")
+    (paths.workspace / "run.sh").chmod(0o755)
+    diff_workspace(paths, source)
+    subprocess.run(["git", "apply", str(paths.patch)], cwd=source, check=True)
+    assert os.access(source / "run.sh", os.X_OK)
