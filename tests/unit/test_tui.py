@@ -750,6 +750,23 @@ async def test_usage_limit_still_shows_the_changes(tmp_path: Path) -> None:
         assert "git -c" in _notes(app)
 
 
+async def test_overlapping_edit_is_listed_to_merge_by_hand(tmp_path: Path) -> None:
+    call = tool_call("bash", {"command": "echo 'x = 2' > app.py"})
+    replies = [
+        ScriptedReply(tool_calls=[call], finish_reason="tool_calls"),
+        ScriptedReply(text="done"),
+    ]
+    app = _app(tmp_path, lambda settings: FakeModel(replies))
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        (tmp_path / "repo" / "app.py").write_text("x = 3\n")
+        await pilot.press("y")
+        await _until(pilot, lambda: _idle(app) and "Not applied" in _notes(app))
+        assert "Merge by hand: app.py" in _notes(app)
+    assert (tmp_path / "repo" / "app.py").read_text() == "x = 3\n"
+
+
 async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> None:
     clients: list[TurnClient] = [
         FakeModel([_write_call("new.txt"), ScriptedReply(text="one")]),
@@ -784,3 +801,24 @@ async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> 
             ["git", "-C", str(source), "apply", str(app._paths.patch)], check=True
         )
         assert (source / "new.txt").read_text() == "x\nmore\n"
+
+
+async def test_overlapping_state_folder_is_refused_before_anything_is_written(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "repo"
+    app = _app(tmp_path, lambda settings: FakeModel([]), confirmed=False)
+    app._state_dir = source / "state"
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, lambda: _idle(app) and "inside each other" in _notes(app))
+    assert not (source / "state").exists()
+
+
+async def test_files_left_out_of_the_session_are_shown(tmp_path: Path) -> None:
+    app = _app(tmp_path, lambda settings: FakeModel([ScriptedReply(text="hello")]))
+    (tmp_path / "repo" / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, lambda: _idle(app))
+        assert ".env (may hold secrets)" in _notes(app)

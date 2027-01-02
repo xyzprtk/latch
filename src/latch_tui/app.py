@@ -38,7 +38,12 @@ from latch.interactive import (
     save_confirmed_directory,
 )
 from latch.permissions.policy import PermissionRule, PromptAnswer
-from latch.sandbox.workspace import SessionPaths, create_session_workspace
+from latch.sandbox.admission import WorkspaceError, check_folders, display_name
+from latch.sandbox.workspace import (
+    SessionPaths,
+    create_session_workspace,
+    describe_left_out,
+)
 from latch.telemetry.tracing import export_trace_in_background
 from latch_tui.dialogs import AskPermission, ConfirmFolder
 from latch_tui.text import clean_text, format_duration
@@ -343,6 +348,7 @@ class LatchApp(App[None]):
         return answer
 
     async def _confirm_folder(self) -> bool:
+        check_folders(self._source, self._state_dir)
         if str(self._source) in confirmed_directories(self._state_dir):
             return True
         if not await self._ask(ConfirmFolder(self._source)):
@@ -357,6 +363,9 @@ class LatchApp(App[None]):
                 create_session_workspace, self._source, self._state_dir, session_id
             )
             self._transcript.artifacts = self._paths.artifacts
+            left_out = describe_left_out(self._paths)
+            if left_out is not None:
+                self._transcript.note(left_out)
             self._store = ObservedSessionStore(
                 self._state_dir / "latch.db", session_id, self._on_session_event
             )
@@ -365,7 +374,8 @@ class LatchApp(App[None]):
     def _show_outcome(self, outcome: TaskOutcome) -> None:
         lines = [f"Stop: {outcome.result.stop_reason}"]
         if outcome.changed:
-            lines.append(f"Changed files: {', '.join(outcome.changed)}")
+            names = ", ".join(display_name(name) for name in outcome.changed)
+            lines.append(f"Changed files: {names}")
             lines.append(
                 describe_blocked(
                     outcome.apply_decision(),
@@ -388,6 +398,8 @@ class LatchApp(App[None]):
         confirmed = False
         try:
             confirmed = await self._confirm_folder()
+        except WorkspaceError as exc:
+            self._transcript.note(str(exc), error=True)
         finally:
             if not confirmed:
                 await client.aclose()

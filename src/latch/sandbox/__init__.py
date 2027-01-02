@@ -1,3 +1,4 @@
+from latch.sandbox.admission import WorkspaceError
 from latch.sandbox.base import (
     ExecResult,
     Sandbox,
@@ -12,7 +13,6 @@ from latch.sandbox.container import ContainerSandbox, container_run_args
 from latch.sandbox.local import LocalSandbox
 from latch.sandbox.workspace import (
     SessionPaths,
-    WorkspaceError,
     apply_workspace,
     create_session_workspace,
     diff_workspace,

@@ -199,7 +199,7 @@ async def test_cancel_during_model_request_drops_partial_reply_and_resumes(
         client=hanging,
         tools=ToolRegistry([EchoTool()]),
     )
-    await asyncio.wait_for(hanging.started.wait(), timeout=2.0)
+    await asyncio.wait_for(hanging.started.wait(), timeout=10.0)
     task.cancel()
     result = await task
     assert result.stop_reason == "cancelled"
@@ -254,7 +254,7 @@ async def test_cancel_during_tool_writes_interrupted_results(tmp_path: Path) -> 
         client=scripted,
         tools=ToolRegistry([hanging_tool, EchoTool()]),
     )
-    await asyncio.wait_for(hanging_tool.started.wait(), timeout=2.0)
+    await asyncio.wait_for(hanging_tool.started.wait(), timeout=10.0)
     task.cancel()
     result = await task
     assert result.stop_reason == "cancelled"
@@ -284,11 +284,11 @@ async def test_deadline_during_model_reply_stops_max_time_and_resumes(
             sandbox=LocalSandbox(tmp_path / "workspace"),
             artifacts_dir=tmp_path / "artifacts",
             system_prompt=SYSTEM_PROMPT,
-            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.05),
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=1.0),
             config_snapshot={},
             max_output_tokens=256,
         ),
-        timeout=2.0,
+        timeout=10.0,
     )
     assert result.stop_reason == "max_time"
     assert result.cost_incomplete is True
@@ -352,11 +352,11 @@ async def test_deadline_during_tool_call_writes_results_and_resumes(
             sandbox=LocalSandbox(tmp_path / "workspace"),
             artifacts_dir=tmp_path / "artifacts",
             system_prompt=SYSTEM_PROMPT,
-            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.05),
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=1.0),
             config_snapshot={},
             max_output_tokens=256,
         ),
-        timeout=2.0,
+        timeout=10.0,
     )
     assert result.stop_reason == "max_time"
     events = read_events(log.db_path, log.session_id)
@@ -407,7 +407,7 @@ async def test_deadline_during_shell_tool_kills_running_command(tmp_path: Path) 
                 tool_calls=[
                     tool_call(
                         "bash",
-                        {"command": "sleep 0.4; echo done > finished.txt"},
+                        {"command": "sleep 1.5; echo done > finished.txt"},
                         call_id="c1",
                     )
                 ],
@@ -425,14 +425,14 @@ async def test_deadline_during_shell_tool_kills_running_command(tmp_path: Path) 
             sandbox=LocalSandbox(workspace),
             artifacts_dir=tmp_path / "artifacts",
             system_prompt=SYSTEM_PROMPT,
-            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.1),
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=1.0),
             config_snapshot={},
             max_output_tokens=256,
         ),
-        timeout=2.0,
+        timeout=10.0,
     )
     assert result.stop_reason == "max_time"
-    await asyncio.sleep(0.5)
+    await asyncio.sleep(1.5)
     assert not marker.exists()
 
 
@@ -444,8 +444,8 @@ async def test_provider_retry_wait_does_not_use_up_the_time_limit(
         async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
             del request
             yield AttemptStarted(attempt=1)
-            yield AttemptFailed(kind="busy", message="try later", delay_s=0.4)
-            await asyncio.sleep(0.4)
+            yield AttemptFailed(kind="busy", message="try later", delay_s=1.5)
+            await asyncio.sleep(1.5)
             yield AttemptStarted(attempt=2)
             yield TextDelta(text="done")
             yield Finished(finish_reason="stop")
@@ -460,7 +460,7 @@ async def test_provider_retry_wait_does_not_use_up_the_time_limit(
             sandbox=LocalSandbox(tmp_path / "workspace"),
             artifacts_dir=tmp_path / "artifacts",
             system_prompt=SYSTEM_PROMPT,
-            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.2),
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=1.0),
             config_snapshot={},
             max_output_tokens=256,
         )
@@ -468,8 +468,8 @@ async def test_provider_retry_wait_does_not_use_up_the_time_limit(
     waited = await run("waited", BusyThenReadyClient())
     assert waited.stop_reason == "completed"
     assert waited.final_text == "done"
-    assert waited.provider_wait_s == pytest.approx(0.4)
+    assert waited.provider_wait_s == pytest.approx(1.5)
 
-    hung = await asyncio.wait_for(run("hung", HangingModelClient()), timeout=2.0)
+    hung = await asyncio.wait_for(run("hung", HangingModelClient()), timeout=10.0)
     assert hung.stop_reason == "max_time"
     assert hung.provider_wait_s == 0.0

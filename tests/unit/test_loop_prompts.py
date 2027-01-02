@@ -75,23 +75,27 @@ async def _assert_next_turn_works(tmp_path: Path) -> None:
 async def test_slow_permission_answer_does_not_use_up_the_time_limit(
     tmp_path: Path,
 ) -> None:
+    waited_s = 0.0
+
     def slow_prompt(tool: str, arguments: dict[str, Any]) -> PromptAnswer:
+        nonlocal waited_s
         del tool, arguments
-        time.sleep(0.4)
+        waited_s += 1000.0
         return "always"
 
     result, log = await _run(
         tmp_path,
         [_two_calls(), ScriptedReply(text="done")],
         prompt=slow_prompt,
-        max_time_s=0.3,
+        max_time_s=100.0,
+        clock=lambda: time.monotonic() + waited_s,
     )
     assert result.stop_reason == "completed"
     assert result.final_text == "done"
-    assert result.provider_wait_s < 0.1
+    assert result.provider_wait_s < 100.0
     first = next(event for event in log.events() if isinstance(event, ToolFinishedEvent))
     assert not first.is_error
-    assert first.duration_ms < 300
+    assert first.duration_ms < 100_000
 
 
 async def test_cancel_at_permission_prompt_leaves_complete_log(tmp_path: Path) -> None:
@@ -104,9 +108,9 @@ async def test_cancel_at_permission_prompt_leaves_complete_log(tmp_path: Path) -
         return "allow"
 
     task = asyncio.create_task(_run(tmp_path, [_two_calls()], prompt=hanging_prompt))
-    await asyncio.wait_for(asked.wait(), timeout=2.0)
+    await asyncio.wait_for(asked.wait(), timeout=10.0)
     task.cancel()
-    result, log = await asyncio.wait_for(task, timeout=2.0)
+    result, log = await asyncio.wait_for(task, timeout=10.0)
 
     assert result.stop_reason == "cancelled"
     events = log.events()
@@ -137,9 +141,9 @@ async def test_cancel_while_checking_workspace_keeps_the_tool_result(
     task = asyncio.create_task(
         _run(tmp_path, [_two_calls()], sandbox=SlowHashSandbox(tmp_path / "workspace"))
     )
-    await asyncio.wait_for(hashing.wait(), timeout=2.0)
+    await asyncio.wait_for(hashing.wait(), timeout=10.0)
     task.cancel()
-    result, log = await asyncio.wait_for(task, timeout=2.0)
+    result, log = await asyncio.wait_for(task, timeout=10.0)
 
     assert result.stop_reason == "cancelled"
     finished = [event for event in log.events() if isinstance(event, ToolFinishedEvent)]

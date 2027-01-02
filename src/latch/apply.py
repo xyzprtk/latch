@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from latch.sandbox.admission import display_name
 from latch.sandbox.workspace import SessionPaths
 
 
@@ -65,8 +66,8 @@ def describe_blocked(
     lines = [f"Not applied: {decision.reason}"]
     if by_hand:
         lines += [
-            f"Merge by hand: {', '.join(by_hand)}",
-            "You changed these files too, or Latch turned them into links. "
+            f"Merge by hand: {', '.join(display_name(name) for name in by_hand)}",
+            "Your edits to these files overlap with Latch's, or a link or folder is in the way. "
             "They are not in the patch.",
             f"Session copy: {paths.workspace}",
         ]
