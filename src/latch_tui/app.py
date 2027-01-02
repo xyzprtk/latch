@@ -38,7 +38,7 @@ from latch.interactive import (
     save_confirmed_directory,
 )
 from latch.permissions.policy import PermissionRule, PromptAnswer
-from latch.sandbox.admission import display_name
+from latch.sandbox.admission import WorkspaceError, check_folders, display_name
 from latch.sandbox.workspace import (
     SessionPaths,
     create_session_workspace,
@@ -348,6 +348,7 @@ class LatchApp(App[None]):
         return answer
 
     async def _confirm_folder(self) -> bool:
+        check_folders(self._source, self._state_dir)
         if str(self._source) in confirmed_directories(self._state_dir):
             return True
         if not await self._ask(ConfirmFolder(self._source)):
@@ -397,6 +398,8 @@ class LatchApp(App[None]):
         confirmed = False
         try:
             confirmed = await self._confirm_folder()
+        except WorkspaceError as exc:
+            self._transcript.note(str(exc), error=True)
         finally:
             if not confirmed:
                 await client.aclose()

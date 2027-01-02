@@ -1,3 +1,4 @@
+import contextlib
 import filecmp
 import os
 import shutil
@@ -6,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+import latch.sandbox.admission as admission
 import latch.sandbox.workspace as workspace
-from latch.sandbox.admission import IGNORED_NAMES, WorkspaceError, is_secret
+from latch.sandbox.admission import IGNORED_NAMES, WorkspaceError, is_secret, run_git
 from latch.sandbox.base import hash_workspace
 from latch.sandbox.workspace import (
     SessionPaths,
@@ -65,6 +67,19 @@ def _names(root: Path) -> list[str]:
         "credentials.json",
         "terraform.tfstate",
         ".npmrc",
+        ".env-local",
+        ".env~",
+        ".env/prod",
+        "prod.env.local",
+        ".secrets",
+        "secret.json",
+        "credentials.yaml",
+        "credentials.bak",
+        "serviceAccountKey.json",
+        "client_secret_123.json",
+        "terraform.tfvars.json",
+        "kubeconfig",
+        "putty.ppk",
     ],
 )
 def test_secret_names_are_recognised(name: str) -> None:
@@ -152,7 +167,7 @@ def test_links_and_special_files(source: Path) -> None:
     (source / "absolute.py").symlink_to(source / "app.py")
     (source / "loop").symlink_to("loop")
     os.mkfifo(source / "pipe")
-    paths = _session(source)
+    paths = _session(source, "pipe")
     assert _names(paths.workspace) == ["app.py", "good.py", "tests/test_app.py"]
     assert os.readlink(paths.workspace / "good.py") == "app.py"
     summary = describe_left_out(paths) or ""
@@ -291,15 +306,12 @@ def test_agent_file_at_the_path_of_a_left_out_file_is_not_in_the_patch(source: P
     assert patch == ""
 
 
-def test_older_session_gets_its_base_back_or_is_refused(source: Path) -> None:
+@pytest.mark.parametrize("original", ["unchanged", "missing"])
+def test_older_session_is_refused(source: Path, original: str) -> None:
     paths = _session(source)
     shutil.rmtree(paths.base)
-    _write(paths.workspace, {"app.py": "x = 2\n"})
-    accept_applied_changes(paths, source)
-    assert diff_workspace(paths, source)[1:] == (["app.py"], [])
-
-    shutil.rmtree(paths.base)
-    _write(source, {"app.py": "user\n"})
+    if original == "missing":
+        shutil.rmtree(source)
     with pytest.raises(WorkspaceError, match="older Latch"):
         accept_applied_changes(paths, source)
 
@@ -313,3 +325,177 @@ def test_file_names_that_are_not_utf8_work(source: Path) -> None:
     assert diff_workspace(paths, source)[1:] == ([name], [])
     _apply(source, paths)
     assert (source / name).read_text(encoding="utf-8") == "y\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\ufeff-----BEGIN RSA PRIVATE KEY-----\n",
+        "# my key\n-----BEGIN PRIVATE KEY-----\n",
+        "Bag Attributes\n    x: y\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n",
+        "key: |\n  -----BEGIN EC PRIVATE KEY-----\n",
+        "PuTTY-User-Key-File-3: ssh-ed25519\n",
+        "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n",
+    ],
+)
+def test_private_keys_are_found_by_their_content(source: Path, text: str) -> None:
+    _write(source, {"notes.txt": text, "test_keys.py": f'KEY = """\n{text}"""\n'})
+    paths = _session(source)
+    assert _names(paths.workspace) == ["app.py", "test_keys.py", "tests/test_app.py"]
+    assert "notes.txt (may hold secrets)" in (describe_left_out(paths) or "")
+
+
+@pytest.mark.parametrize("url", ["ssh://127.0.0.1/x", "ext::HOOK"])
+def test_missing_objects_cannot_start_a_program(
+    source: Path, monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    hook = source.parent / "hook.sh"
+    hook.write_text(f"#!/bin/sh\nenv > {source.parent}/ran\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    _write(source, {"sub/.gitignore": "ignored\n", "sub/other.txt": "x"})
+    _git(source, "init", "-q")
+    _git(source, "add", "-A")
+    blob = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", ":sub/.gitignore"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    _git(source, "update-index", "--skip-worktree", "sub/.gitignore")
+    (source / "sub/.gitignore").unlink()
+    (source / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    for key, value in {
+        "core.repositoryformatversion": "1",
+        "extensions.partialClone": "origin",
+        "remote.origin.promisor": "true",
+        "remote.origin.url": url.replace("HOOK", str(hook)),
+        "core.sshCommand": str(hook),
+        "protocol.ext.allow": "always",
+    }.items():
+        _git(source, "config", key, value)
+    monkeypatch.setenv("OPENCODE_API_KEY", "fake")
+    with contextlib.suppress(WorkspaceError):
+        _session(source)
+    assert not (source.parent / "ran").exists()
+    assert b"OPENCODE_API_KEY" not in run_git(["-c", "alias.e=!env", "e"], source).stdout
+
+
+@pytest.mark.parametrize("damage", ["index", "config", "version", "no git"])
+def test_git_failure_stops_instead_of_copying_ignored_files(
+    source: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    _write(source, {".gitignore": "passwords.txt\n", "passwords.txt": MARKER})
+    _git(source, "init", "-q")
+    _git(source, "add", "-A")
+    if damage == "version":
+        _git(source, "config", "core.repositoryformatversion", "99")
+    elif damage == "no git":
+        monkeypatch.setenv("PATH", str(source.parent / "nowhere"))
+    else:
+        (source / ".git" / damage).write_text("[broken", encoding="utf-8")
+    with pytest.raises(WorkspaceError, match="(?i)git"):
+        _session(source)
+    assert not (source.parent / "state" / "sessions" / "s1").exists()
+
+
+@pytest.mark.parametrize("where", ["new repository", "no repository", "ignored by its parent"])
+def test_projects_own_ignore_rules_always_count(source: Path, where: str) -> None:
+    _write(source, {".gitignore": "*\n!*/\n!*.py\n", "passwords.txt": MARKER})
+    if where == "new repository":
+        _git(source, "init", "-q")
+    elif where == "ignored by its parent":
+        _git(source.parent, "init", "-q")
+        _write(source.parent, {".gitignore": "repo/\n"})
+    paths = _session(source)
+    assert _names(paths.workspace) == ["app.py", "tests/test_app.py"]
+    assert "passwords.txt (ignored by Git)" in (describe_left_out(paths) or "")
+
+
+def test_git_variables_do_not_redirect_the_listing(
+    source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(source, "init", "-q")
+    _write(tmp_path / "other", {"elsewhere.py": ""})
+    _git(tmp_path / "other", "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "other" / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "other"))
+    assert _names(_session(source).workspace) == ["app.py", "tests/test_app.py"]
+
+
+@pytest.mark.parametrize("now", ["file", "loop", "locked", "link"])
+def test_tracked_folder_that_became_something_else(source: Path, now: str) -> None:
+    _write(source, {"data/a.json": MARKER})
+    _write(source.parent, {"outside/a.json": MARKER})
+    _git(source, "init", "-q")
+    _git(source, "add", "-A")
+    data = source / "data"
+    if now == "locked":
+        data.chmod(0)
+        if os.access(data, os.X_OK):
+            pytest.skip("running as root")
+    else:
+        shutil.rmtree(data)
+        if now == "file":
+            data.write_text("flat\n", encoding="utf-8")
+        else:
+            data.symlink_to("data" if now == "loop" else "../outside")
+    paths = _session(source)
+    data.chmod(0o755) if now == "locked" else None
+    expected = ["app.py", *(["data"] if now == "file" else []), "tests/test_app.py"]
+    assert _names(paths.workspace) == expected
+
+
+@pytest.mark.parametrize("swap", ["link", "pipe"])
+def test_file_swapped_during_the_copy_is_not_followed(
+    source: Path, monkeypatch: pytest.MonkeyPatch, swap: str
+) -> None:
+    _write(source.parent, {"outside.txt": MARKER})
+    read = workspace._read_source_file
+
+    def swap_then_read(path: Path) -> tuple[bytes, os.stat_result]:
+        if path.name == "app.py":
+            path.unlink()
+            if swap == "link":
+                path.symlink_to("../outside.txt")
+            else:
+                os.mkfifo(path)
+        data, info = read(path)
+        assert MARKER.encode() not in data
+        return data, info
+
+    monkeypatch.setattr(workspace, "_read_source_file", swap_then_read)
+    with pytest.raises(WorkspaceError, match="Could not copy"):
+        _session(source)
+
+
+def test_interrupted_copy_leaves_nothing_behind(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(path: Path) -> tuple[bytes, os.stat_result]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(workspace, "_read_source_file", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        _session(source)
+    assert not (source.parent / "state" / "sessions" / "s1").exists()
+
+
+def test_git_that_never_answers_is_stopped(source: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _git(source, "init", "-q")
+    os.mkfifo(source / ".gitignore")
+    monkeypatch.setattr(admission, "GIT_TIMEOUT_S", 0.5)
+    with pytest.raises(WorkspaceError, match="did not finish"):
+        _session(source)
+
+
+def test_include_through_a_linked_folder_lists_nothing_from_outside(source: Path) -> None:
+    _write(source.parent, {"outside/sub/private-name.txt": "x"})
+    (source / "linked").symlink_to("../outside")
+    summary = describe_left_out(_session(source, "linked/sub")) or ""
+    assert "linked/sub (inside a linked folder)" in summary
+    assert "private-name" not in summary
+
+
+def test_project_path_that_is_not_utf8_is_refused(tmp_path: Path) -> None:
+    source = tmp_path / os.fsdecode(b"r\xe9po")
+    _write(source, {"app.py": ""})
+    with pytest.raises(WorkspaceError, match="not valid UTF-8"):
+        create_session_workspace(source, tmp_path / "state", "s1")

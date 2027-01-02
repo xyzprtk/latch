@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `latch run --apply`, `latch resume --apply` and `latch chat` no longer write to the original folder. Changes stay in a patch until Latch can verify them.
-- Sessions no longer receive files that may hold secrets, files that Git ignores, or links that lead outside the folder. Latch lists what it left out. Use `--include` for an ignored file that your tests need.
+- Sessions no longer receive files that may hold secrets, files that Git ignores, or links that lead outside the folder. Latch lists what it left out. Use `--include` for an ignored file that your tests need. Sessions from older versions cannot be resumed, because they may hold such files.
 - Latch stops if your folder changes while it is being copied, or if the state folder and the project overlap.
 - Patches combine your edits with the agent's when they touch different parts of a file, and include changed permissions.
 - The terminal app shows how each turn stopped, which files changed, and how to apply the patch by hand.

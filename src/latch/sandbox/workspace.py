@@ -14,11 +14,13 @@ from pathlib import Path
 
 from latch.sandbox.admission import (
     IGNORED_NAMES,
-    PRIVATE_KEY,
     SECRET,
+    UNREADABLE,
     WorkspaceError,
     admit,
+    check_folders,
     display_name,
+    holds_private_key,
     run_git,
     walk,
 )
@@ -125,11 +127,7 @@ def create_session_workspace(
     source = Path(source_dir).resolve()
     if not source.is_dir():
         raise WorkspaceError(f"Source directory does not exist: {source}")
-    state = Path(state_dir).resolve()
-    if state.is_relative_to(source) or source.is_relative_to(state):
-        raise WorkspaceError(
-            f"The state folder {state} and the project {source} must not be inside each other"
-        )
+    check_folders(source, state_dir)
     paths = session_paths(state_dir, session_id)
     if paths.session_dir.exists():
         raise WorkspaceError(f"Session directory already exists: {paths.session_dir}")
@@ -145,10 +143,10 @@ def create_session_workspace(
             try:
                 data, info = _read_source_file(source / relative)
             except PermissionError:
-                left_out[relative] = "cannot be read"
+                left_out[relative] = UNREADABLE
                 continue
             signatures[relative] = _signature(info)
-            if PRIVATE_KEY.match(data):
+            if holds_private_key(relative, data):
                 left_out[relative] = SECRET
                 continue
             manifest[relative] = hashlib.sha256(data).hexdigest()
@@ -265,13 +263,15 @@ def _write_manifest(paths: SessionPaths, manifest: dict[str, str]) -> None:
     paths.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _read_touched(paths: SessionPaths) -> set[str]:
+def _read_touched(paths: SessionPaths) -> dict[str, bool]:
+    """Files the session has changed, and whether the user was told of an undone change."""
     path = paths.session_dir / TOUCHED_FILE
-    return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+    touched: dict[str, bool] = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    return touched
 
 
-def _write_touched(paths: SessionPaths, touched: set[str]) -> None:
-    (paths.session_dir / TOUCHED_FILE).write_text(json.dumps(sorted(touched)), encoding="utf-8")
+def _write_touched(paths: SessionPaths, touched: dict[str, bool]) -> None:
+    (paths.session_dir / TOUCHED_FILE).write_text(json.dumps(touched), encoding="utf-8")
 
 
 def _merge_text(base: bytes, session: bytes, original: bytes) -> bytes | None:
@@ -285,7 +285,7 @@ def _merge_text(base: bytes, session: bytes, original: bytes) -> bytes | None:
         for name, data in zip(names, (original, base, session), strict=True):
             Path(temp, name).write_bytes(data)
         result = run_git(["merge-file", "-p", "-q", *names], Path(temp))
-    return result.stdout if result is not None and result.returncode == 0 else None
+    return result.stdout if result.returncode == 0 else None
 
 
 @dataclass(frozen=True)
@@ -329,29 +329,16 @@ def _merge(paths: SessionPaths, original_dir: Path, relative: str) -> _Merged | 
     return _Merged(old, new, was_executable, session.executable if changed_mode else was_executable)
 
 
-def _restore_base(paths: SessionPaths, original_dir: Path) -> None:
-    """Rebuild the untouched copy for a session made before Latch kept one."""
-    manifest = _read_manifest(paths)
-    if any(
-        (state := _file_state(original_dir, relative)) is None or state.sha256 != expected
-        for relative, expected in manifest.items()
-    ):
-        raise WorkspaceError(
-            "This session was made by an older Latch and its folder has changed since. "
-            f"Start a new session. The old session's files are in {paths.workspace}"
-        )
-    paths.base.mkdir()
-    for relative in manifest:
-        _place(paths.base, relative, *_read_source_file(original_dir / relative))
-
-
 def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
     """Treat changes the user already applied by hand as part of the starting point."""
+    if not paths.base.exists():
+        raise WorkspaceError(
+            "This session was made by an older Latch, which did not keep secrets and ignored "
+            f"files out. Start a new session. The old session's files are in {paths.workspace}"
+        )
     original_dir = Path(original_dir)
     if not original_dir.is_dir():
         return
-    if not paths.base.exists():
-        _restore_base(paths, original_dir)
     manifest = _read_manifest(paths)
     touched = _read_touched(paths)
     relatives = {*walk(paths.base), *walk(paths.workspace), *touched}
@@ -362,10 +349,14 @@ def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
         if session != _file_state(original_dir, relative):
             if relative not in touched:
                 continue
+            if session == _file_state(paths.base, relative):
+                if touched[relative]:
+                    del touched[relative]
+                continue
             merged = _merge(paths, original_dir, relative)
             if merged is None or merged.changes_original:
                 continue
-        touched.discard(relative)
+        touched.pop(relative, None)
         if session == _file_state(paths.base, relative):
             continue
         base = paths.base / relative
@@ -381,7 +372,8 @@ def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
             base.symlink_to(session.link)
     _write_manifest(paths, manifest)
     _write_touched(paths, touched)
-    diff_workspace(paths, original_dir)
+    _, changed, _ = diff_workspace(paths, original_dir)
+    _write_touched(paths, {**dict.fromkeys(changed, False), **touched})
 
 
 def _stays_in_the_way(
@@ -429,6 +421,7 @@ def diff_workspace(
         if merged is not None and not merged.changes_original:
             continue
         merges[relative] = merged
+        touched[relative] = undone
     blocked = {
         relative
         for relative, merged in merges.items()
@@ -448,7 +441,7 @@ def diff_workspace(
         )
     patch = "".join(chunks)
     paths.patch.write_bytes(patch.encode("utf-8"))
-    _write_touched(paths, touched | set(changed))
+    _write_touched(paths, touched)
     return patch, changed, by_hand
 
 

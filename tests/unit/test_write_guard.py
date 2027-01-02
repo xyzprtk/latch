@@ -401,3 +401,4 @@ def test_overlapping_state_folder_is_refused_before_any_request(
     )
     assert result.exit_code == 1
     assert "must not be inside each other" in result.output
+    assert not (source / "state").exists()

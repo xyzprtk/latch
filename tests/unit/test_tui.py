@@ -803,6 +803,18 @@ async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> 
         assert (source / "new.txt").read_text() == "x\nmore\n"
 
 
+async def test_overlapping_state_folder_is_refused_before_anything_is_written(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "repo"
+    app = _app(tmp_path, lambda settings: FakeModel([]), confirmed=False)
+    app._state_dir = source / "state"
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, lambda: _idle(app) and "inside each other" in _notes(app))
+    assert not (source / "state").exists()
+
+
 async def test_files_left_out_of_the_session_are_shown(tmp_path: Path) -> None:
     app = _app(tmp_path, lambda settings: FakeModel([ScriptedReply(text="hello")]))
     (tmp_path / "repo" / ".env").write_text("TOKEN=x\n", encoding="utf-8")

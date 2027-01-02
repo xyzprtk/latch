@@ -26,8 +26,7 @@ def _source(tmp_path: Path) -> Path:
     (source / "remove.txt").write_text("bye\n", encoding="utf-8")
     (source / "__pycache__").mkdir()
     (source / "__pycache__" / "app.pyc").write_bytes(b"cache")
-    (source / ".git").mkdir()
-    (source / ".git" / "config").write_text("git\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
     return source
 
 
@@ -336,3 +335,47 @@ def test_new_file_applied_during_a_turn_and_then_undone_is_reported(tmp_path: Pa
     (paths.workspace / "new.py").unlink()
     _, changed, by_hand = diff_workspace(paths, source)
     assert (changed, by_hand) == (["new.py"], ["new.py"])
+
+
+@pytest.mark.parametrize("dies", [True, False])
+def test_undone_change_the_user_takes_later_is_reported_once(tmp_path: Path, dies: bool) -> None:
+    source, paths = _shape(tmp_path, {})
+    diff_workspace(paths, source)
+    accept_applied_changes(paths, source)
+    (paths.workspace / "other.py").write_text("o = 1\n")
+    if not dies:
+        assert diff_workspace(paths, source) == ("", [], [])
+    (source / "other.py").write_text("o = 2\n")
+    reports = []
+    for _ in range(3):
+        accept_applied_changes(paths, source)
+        reports.append(diff_workspace(paths, source)[2])
+    assert reports == [["other.py"], [], []]
+
+
+def test_users_permission_change_is_kept(tmp_path: Path) -> None:
+    source, paths = _shape(tmp_path, {})
+    (source / "other.py").chmod(0o755)
+    assert diff_workspace(paths, source)[1:] == (["other.py"], [])
+    assert _apply_by_hand(source, paths) == 0
+    assert (source / "other.py").read_text() == "o = 2\n"
+    assert os.access(source / "other.py", os.X_OK)
+
+
+@pytest.mark.parametrize("obstacle", ["file in place of the folder", "empty folder", "link"])
+def test_obstacles_in_the_folder_do_not_block_other_files(tmp_path: Path, obstacle: str) -> None:
+    source, paths = _shape(tmp_path, {"data/a.json": "x\n"})
+    if obstacle == "file in place of the folder":
+        (paths.workspace / "new").mkdir()
+        (paths.workspace / "new" / "a.py").write_text("n\n")
+        (source / "new").write_text("user\n")
+    else:
+        _folder_to_file(paths.workspace)
+        if obstacle == "link":
+            (source / "data" / "link").symlink_to("../other.py")
+        else:
+            (source / "data" / "empty").mkdir()
+    _, _, by_hand = diff_workspace(paths, source)
+    assert by_hand == (["new/a.py"] if "place" in obstacle else ["data", "data/a.json"])
+    assert _apply_by_hand(source, paths) == 0
+    assert (source / "other.py").read_text() == "o = 2\n"

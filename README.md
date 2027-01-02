@@ -8,7 +8,7 @@ The benchmark asks an agent to write tests, reduce bloated test suites, repair b
 
 ## Quick start: offline replayed demo
 
-Requirements: Python 3.12 or newer and `uv`. Docker is only needed for the benchmark and container integration tests.
+Requirements: Python 3.12 or newer, `uv` and Git. Docker is only needed for the benchmark and container integration tests.
 
 ```sh
 git clone https://github.com/xyzprtk/latch.git
@@ -31,11 +31,11 @@ Latch works on a copy of your folder and does not change the original. Applying 
 
 Latch copies only what the session needs, and lists what it left out:
 
-- **Files that may hold secrets** are never copied, even when Git tracks them. Examples are `.env`, private keys and `credentials.json`. This goes by file name and by private key headers, so a password inside an ordinary source file is still copied.
-- **Files that Git ignores** stay out. If your tests need one, such as a generated `_version.py`, add `--include path/to/_version.py` to `latch run` or `latch chat`. The terminal app does not have this option yet.
-- **Links that lead outside the folder**, and special files such as sockets, stay out.
+- **Files that may hold secrets** are never copied, even when Git tracks them. Examples are `.env`, private keys and `credentials.json`. This goes by file name and by private key headers, so a password inside an ordinary source file is still copied, and a test fixture named like a secret, such as `token.json`, stays out.
+- **Files that Git ignores** stay out, also when the folder has a `.gitignore` but no repository. If Git cannot list the files, Latch stops. If your tests need one, such as a generated `_version.py`, add `--include path/to/_version.py` to `latch run` or `latch chat`. Including a folder adds everything in it except secrets. The terminal app does not have this option yet.
+- **Links that lead outside the folder**, special files such as sockets, and other repositories inside the folder stay out. Empty folders are not copied.
 
-The state folder (`~/.local/state/latch`, or `--state-dir`) and your project must not be inside each other.
+The state folder (`~/.local/state/latch`, or `--state-dir`) and your project must not be inside each other. Sessions made by an older Latch, which did not leave these files out, cannot be resumed.
 
 `latch` uses only OpenCode Go. To run a benchmark configuration:
 

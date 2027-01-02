@@ -54,7 +54,7 @@ from latch.permissions.store import (
     PermissionStoreError,
     load_rules,
 )
-from latch.sandbox.admission import WorkspaceError, display_name
+from latch.sandbox.admission import WorkspaceError, check_folders, display_name
 from latch.sandbox.base import SandboxError
 from latch.sandbox.container import ContainerSandbox
 from latch.sandbox.workspace import (
@@ -89,6 +89,11 @@ def _confirm_directory(source: Path, state_dir: Path) -> None:
     source = Path(source).resolve()
     key = str(source)
     state_dir = Path(state_dir)
+    try:
+        check_folders(source, state_dir)
+    except WorkspaceError as exc:
+        typer.echo(f"Latch error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     if key in confirmed_directories(state_dir):
         return
     typer.echo(
@@ -516,7 +521,7 @@ async def _resume_task(
         else None
     )
     source_raw = config.get("source_dir")
-    if isinstance(source_raw, str) and Path(source_raw).is_dir():
+    if isinstance(source_raw, str):
         accept_applied_changes(paths, Path(source_raw))
     raw_effort = config.get("reasoning_effort")
     reasoning_effort = raw_effort if isinstance(raw_effort, str) and raw_effort else None

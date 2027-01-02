@@ -3,6 +3,7 @@ import os
 import re
 import stat
 import subprocess
+import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,32 +23,34 @@ IGNORED_NAMES = {
     ".coverage",
     "htmlcov",
 }
-SECRET_FOLDERS = {".ssh", ".aws", ".azure", ".gcloud", ".gnupg", ".kube", ".docker"}
+SECRET_FOLDERS = {".ssh", ".aws", ".azure", ".gcloud", ".gnupg", ".kube", ".docker", ".env"}
 SECRET_FILES = (
-    ".env",
-    ".env.*",
+    ".env*",
     "*.env",
-    ".envrc",
+    "*.env.*",
     ".netrc",
     ".npmrc",
+    ".yarnrc.yml",
     ".pypirc",
     ".pgpass",
     ".htpasswd",
     ".git-credentials",
-    "credentials",
-    "credentials.json",
-    "service-account*.json",
-    "service_account*.json",
-    "secrets.json",
-    "secrets.toml",
-    "secrets.yaml",
-    "secrets.yml",
+    ".dockercfg",
+    "kubeconfig",
+    "*.kubeconfig",
+    "auth.json",
+    "token.json",
+    "client_secret*.json",
+    "application_default_credentials.json",
+    "service*account*.json",
     "id_rsa*",
     "id_dsa*",
     "id_ecdsa*",
     "id_ed25519*",
     "*.pem",
     "*.key",
+    "*.ppk",
+    "*.ovpn",
     "*.p12",
     "*.pfx",
     "*.jks",
@@ -56,12 +59,23 @@ SECRET_FILES = (
     "*.tfstate",
     "*.tfstate.*",
     "*.tfvars",
+    "*.tfvars.json",
 )
+SECRET_STEMS = {"secret", "secrets", "credential", "credentials"}
 NOT_SECRET = ("*.example", "*.sample", "*.template", "*.pub")
-PRIVATE_KEY = re.compile(rb"\s*-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----")
+SOURCE_SUFFIXES = {".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".md", ".rst"}
+PRIVATE_KEY = re.compile(
+    rb"^(\xef\xbb\xbf)?[ \t]*(-----BEGIN [A-Z ]*PRIVATE KEY( BLOCK)?-----"
+    rb"|---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----|PuTTY-User-Key-File-)",
+    re.MULTILINE,
+)
 
 SECRET = "may hold secrets"
 IGNORED = "ignored by Git"
+UNREADABLE = "cannot be read"
+
+GIT_ENVIRONMENT = ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR")
+GIT_TIMEOUT_S = 120.0
 
 
 class WorkspaceError(RuntimeError):
@@ -89,12 +103,42 @@ def is_secret(relative: str) -> bool:
         return True
     if any(fnmatch.fnmatchcase(name, pattern) for pattern in NOT_SECRET):
         return False
+    stem, suffix = os.path.splitext(name.removeprefix("."))
+    if stem in SECRET_STEMS and suffix not in SOURCE_SUFFIXES:
+        return True
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in SECRET_FILES)
 
 
-def run_git(arguments: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[bytes] | None:
-    """Run git without letting the project's own settings start other programs."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+def holds_private_key(relative: str, data: bytes) -> bool:
+    """Look for a private key. Source files often hold test keys, so only their start counts."""
+    if Path(relative).suffix.lower() in SOURCE_SUFFIXES:
+        return PRIVATE_KEY.match(data.lstrip()) is not None
+    return PRIVATE_KEY.search(data) is not None
+
+
+def check_folders(source: Path, state_dir: Path) -> None:
+    """Refuse folders that Latch cannot use, before anything is written or sent."""
+    source, state = Path(source).resolve(), Path(state_dir).resolve()
+    if state.is_relative_to(source) or source.is_relative_to(state):
+        raise WorkspaceError(
+            f"The state folder {state} and the project {source} must not be inside each other"
+        )
+    try:
+        str(source).encode()
+    except UnicodeEncodeError as exc:
+        raise WorkspaceError(
+            f"The path of the project is not valid UTF-8: {display_name(str(source))}"
+        ) from exc
+
+
+def run_git(arguments: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
+    """Run git so that the project's own settings cannot start other programs.
+
+    fsmonitor and fetching missing objects both can. Git also gets no secrets from
+    Latch's environment.
+    """
+    env = {key: os.environ[key] for key in GIT_ENVIRONMENT if key in os.environ}
+    env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none", "LC_ALL": "C"}
     try:
         return subprocess.run(
             ["git", "-c", "core.fsmonitor=false", *arguments],
@@ -103,9 +147,12 @@ def run_git(arguments: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[
             stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
+            timeout=GIT_TIMEOUT_S,
         )
-    except OSError:
-        return None
+    except FileNotFoundError as exc:
+        raise WorkspaceError("Latch needs git, and could not find it.") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise WorkspaceError(f"Git did not finish in {display_name(str(cwd))}: {exc}") from exc
 
 
 def walk(root: Path, start: str = "") -> Iterator[str]:
@@ -118,23 +165,39 @@ def walk(root: Path, start: str = "") -> Iterator[str]:
                 yield Path(folder, name).relative_to(root).as_posix()
 
 
-def _git_list(source: Path, *options: str) -> list[str] | None:
-    result = run_git(["ls-files", "-z", *options, "--exclude-standard"], source)
-    if result is None or result.returncode != 0:
-        return None
+def _git_list(source: Path, *arguments: str) -> list[str]:
+    result = run_git(arguments, source)
+    if result.returncode != 0:
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        raise WorkspaceError(
+            "Git could not list the project's files, so Latch cannot tell which ones are "
+            f"ignored. {reason}"
+        )
     return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
+
+
+def _list_files(source: Path, *repository: str) -> tuple[list[str], list[str]]:
+    command = (*repository, "ls-files", "-z", "--exclude-standard")
+    listed = _git_list(source, *command, "--cached", "--others")
+    return listed, _git_list(source, *command, "--others", "--ignored", "--directory")
+
+
+def _ignored_by_parent(source: Path) -> bool:
+    if os.path.lexists(source / ".git"):
+        return False
+    return run_git(["check-ignore", "-q", "--", source.name], source.parent).returncode == 0
 
 
 def _candidates(source: Path) -> tuple[list[str], list[str]]:
     """Return the files to consider and the paths that Git ignores."""
-    whole_project_ignored = run_git(["check-ignore", "-q", "."], source)
-    if whole_project_ignored is None or whole_project_ignored.returncode == 0:
-        return list(walk(source)), []
-    listed = _git_list(source, "--cached", "--others")
-    ignored = _git_list(source, "--others", "--ignored", "--directory")
-    if listed is None or ignored is None:
-        return list(walk(source)), []
-    return listed, ignored
+    if any(os.path.lexists(folder / ".git") for folder in (source, *source.parents)):
+        listed, ignored = _list_files(source)
+        if listed or not _ignored_by_parent(source):
+            return listed, ignored
+    # An empty repository makes Git follow the folder's own .gitignore files.
+    with tempfile.TemporaryDirectory(prefix="latch-git-") as temp:
+        _git_list(source, "init", "-q", "--bare", "--template=", temp)
+        return _list_files(source, f"--git-dir={temp}", f"--work-tree={source}")
 
 
 def _included(source: Path, include: Sequence[str]) -> Iterator[str]:
@@ -143,7 +206,8 @@ def _included(source: Path, include: Sequence[str]) -> Iterator[str]:
         if path == source or not path.is_relative_to(source) or not os.path.lexists(path):
             raise WorkspaceError(f"--include path is not inside the folder: {name}")
         relative = path.relative_to(source).as_posix()
-        if path.is_dir() and not path.is_symlink():
+        linked = any((source / parent).is_symlink() for parent in Path(relative).parents)
+        if path.is_dir() and not path.is_symlink() and not linked:
             yield from walk(source, relative)
         else:
             yield relative
@@ -182,7 +246,10 @@ def admit(source: Path, include: Sequence[str] = ()) -> Admission:
             continue
         try:
             info = os.lstat(source / relative)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            admission.left_out[relative] = UNREADABLE
             continue
         reason = SECRET if is_secret(relative) else _reason_to_leave_out(source, relative, info)
         if reason is not None:
