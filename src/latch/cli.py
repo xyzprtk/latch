@@ -1,7 +1,7 @@
 import asyncio
 import json
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, cast
 
@@ -29,20 +29,27 @@ from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.core.events import SessionFinishedEvent, SessionStartedEvent
 from latch.core.limits import Limits
-from latch.core.loop import RunResult, run_loop
+from latch.core.loop import run_loop
 from latch.core.session import SessionStore, SessionStoreError, read_events
+from latch.interactive import (
+    PERMISSIONS_FILE,
+    TaskOutcome,
+    confirmed_directories,
+    default_registry,
+    interactive_policy,
+    run_turn,
+    save_confirmed_directory,
+)
 from latch.models.base import ModelError, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
 from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import (
     PermissionPolicy,
-    PermissionRule,
     PromptAnswer,
     always_allow_rule,
 )
 from latch.permissions.store import (
     PermissionStoreError,
-    append_rule,
     load_rules,
 )
 from latch.sandbox.base import SandboxError
@@ -57,11 +64,6 @@ from latch.sandbox.workspace import (
 )
 from latch.telemetry.timeline import render_timeline
 from latch.telemetry.tracing import export_trace_in_background
-from latch.tools.files import EditFileTool, ReadFileTool, WriteFileTool
-from latch.tools.registry import ToolRegistry
-from latch.tools.search import GrepTool, ListFilesTool
-from latch.tools.shell import BashTool
-from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import FingerprintError
 from latch_bench.quality import QualityError, make_quality_mutants, score_file
 from latch_bench.regrade import RegradeError, regrade_file
@@ -78,28 +80,12 @@ from latch_bench.runner import (
 from latch_bench.task import FAMILIES, TaskError, load_tasks
 from latch_bench.validate import validate_tasks
 
-CONFIRMATIONS_FILE = "confirmed_directories.json"
-
-
-def _confirmed_directories(state_dir: Path) -> list[str]:
-    path = Path(state_dir) / CONFIRMATIONS_FILE
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(data, list):
-        return []
-    return [item for item in data if isinstance(item, str)]
-
 
 def _confirm_directory(source: Path, state_dir: Path) -> None:
     source = Path(source).resolve()
     key = str(source)
     state_dir = Path(state_dir)
-    confirmed = _confirmed_directories(state_dir)
-    if key in confirmed:
+    if key in confirmed_directories(state_dir):
         return
     typer.echo(
         f"First run for {key}: Latch will read this directory and send its file "
@@ -107,12 +93,7 @@ def _confirm_directory(source: Path, state_dir: Path) -> None:
     )
     if not typer.confirm(f"Send the contents of {key} to the provider?", default=False):
         raise typer.Abort()
-    confirmed.append(key)
-    state_dir.mkdir(parents=True, exist_ok=True)
-    path = state_dir / CONFIRMATIONS_FILE
-    temp = path.with_name(f"{path.name}.tmp")
-    temp.write_text(json.dumps(sorted(set(confirmed)), indent=2) + "\n", encoding="utf-8")
-    temp.replace(path)
+    save_confirmed_directory(source, state_dir)
 
 
 def _settings_from_options(
@@ -185,29 +166,6 @@ def _main() -> None:
 app.add_typer(eval_app, name="eval")
 
 
-@dataclass(frozen=True)
-class TaskOutcome:
-    result: RunResult
-    paths: SessionPaths
-    patch: str
-    changed: list[str]
-
-
-def _registry() -> ToolRegistry:
-    return ToolRegistry(
-        [
-            ReadFileTool(),
-            WriteFileTool(),
-            EditFileTool(),
-            ListFilesTool(),
-            GrepTool(),
-            BashTool(),
-            RunTestsTool(),
-            CoverageReportTool(),
-        ]
-    )
-
-
 def _display_outcome(console: Console, outcome: TaskOutcome) -> None:
     result = outcome.result
     console.print(
@@ -277,7 +235,7 @@ async def _run_task(
             user_task=task,
             model=settings.model,
             client=RetryingModelClient(client),
-            tools=_registry(),
+            tools=default_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
             permissions=PermissionPolicy.headless(),
@@ -488,7 +446,7 @@ async def _resume_task(
             user_task="",
             model=model,
             client=RetryingModelClient(client),
-            tools=_registry(),
+            tools=default_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
             permissions=PermissionPolicy.headless(),
@@ -625,9 +583,8 @@ def trace(
 
 
 def _chat_policy(state_dir: Path, console: Console) -> PermissionPolicy:
-    rules_path = state_dir / "permissions.json"
     try:
-        saved = load_rules(rules_path)
+        saved = load_rules(state_dir / PERMISSIONS_FILE)
     except PermissionStoreError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
@@ -637,10 +594,6 @@ def _chat_policy(state_dir: Path, console: Console) -> PermissionPolicy:
         )
     else:
         console.print("Saved permission rules: none")
-    read_only_allows = [
-        PermissionRule(tool=name, outcome="allow")
-        for name in ("read_file", "list_files", "grep")
-    ]
 
     def ask(tool_name: str, arguments: dict[str, object]) -> PromptAnswer:
         rule = always_allow_rule(tool_name, arguments)
@@ -661,18 +614,11 @@ def _chat_policy(state_dir: Path, console: Console) -> PermissionPolicy:
             return "allow"
         return "deny"
 
-    def on_added(rule: PermissionRule) -> None:
-        try:
-            append_rule(rules_path, rule)
-        except OSError as exc:
-            console.print(f"Could not save permission rule: {exc}")
-
-    return PermissionPolicy(
-        [*saved, *read_only_allows],
-        default="ask",
-        interactive=True,
+    return interactive_policy(
+        state_dir,
+        saved,
         prompt=ask,
-        on_rule_added=on_added,
+        on_save_error=lambda exc: console.print(f"Could not save permission rule: {exc}"),
     )
 
 
@@ -694,7 +640,6 @@ async def _chat_turn(
         image=settings.sandbox_image,
         runtime=settings.sandbox_runtime,
     )
-    await sandbox.start()
     client = OpenAIChatClient(
         api_key=api_key,
         base_url=settings.base_url,
@@ -708,47 +653,21 @@ async def _chat_turn(
         streamed = True
         console.print(delta, end="", markup=False, highlight=False)
 
-    snapshot = settings.snapshot()
-    snapshot["source_dir"] = str(source_dir)
-    snapshot["chat"] = True
-    try:
-        result = await run_loop(
-            log=store,
-            user_task=message,
-            model=settings.model,
-            client=RetryingModelClient(client),
-            tools=_registry(),
-            sandbox=sandbox,
-            artifacts_dir=paths.artifacts,
-            permissions=policy,
-            system_prompt=SYSTEM_PROMPT,
-            limits=Limits(
-                max_steps=settings.max_steps,
-                max_cost_usd=settings.max_cost_usd,
-                max_time_s=settings.max_time_s,
-            ),
-            config_snapshot=snapshot,
-            max_output_tokens=settings.max_output_tokens,
-            temperature=settings.temperature,
-            reasoning_effort=settings.reasoning_effort,
-            on_text=on_text,
-            resume=resume,
-            new_user_message=resume,
-            fresh_budget=True,
-            context_config=ContextConfig(
-                window_tokens=settings.context_window_tokens,
-                clear_enabled=settings.clearing_enabled,
-                compact_enabled=settings.compaction_enabled,
-            ),
-            doom_loop_enabled=settings.doom_loop_enabled,
-        )
-    finally:
-        await client.aclose()
-        await sandbox.close()
+    outcome = await run_turn(
+        message=message,
+        store=store,
+        paths=paths,
+        settings=settings,
+        source_dir=source_dir,
+        policy=policy,
+        sandbox=sandbox,
+        client=client,
+        resume=resume,
+        on_text=on_text,
+    )
     if streamed:
         console.print()
-    patch, changed = diff_workspace(paths, source_dir)
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+    return outcome
 
 
 @app.command()
