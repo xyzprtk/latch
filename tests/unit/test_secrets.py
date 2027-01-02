@@ -103,7 +103,8 @@ def test_ordinary_lines_after_a_key_marker_stay(line: str) -> None:
 def test_a_key_is_hidden_when_each_line_has_a_prefix(
     before: str, after: str, ended: bool
 ) -> None:
-    for header in ("", "Proc-Type: 4,ENCRYPTED\n"):
+    headers = "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,A1B2\n" + "Comment: made up\n" * 3
+    for header in ("", f"{headers}\n"):
         key = f"-----BEGIN PRIVATE KEY-----\n{header}{KEY_BODY}-----END PRIVATE KEY-----"
         lines = key.splitlines() if ended else key.splitlines()[:-2]
         text = "\n".join(before.format(n) + line + after for n, line in enumerate(lines, 1))
@@ -111,6 +112,11 @@ def test_a_key_is_hidden_when_each_line_has_a_prefix(
         assert "MIIE" not in hidden
         assert hidden.endswith("next = 1")
         assert ("lastLine" not in hidden) or not ended
+
+
+def test_key_data_far_from_a_marker_is_not_part_of_the_key() -> None:
+    code = "-----BEGIN PRIVATE KEY-----\n" + "x = 1\n" * 9 + KEY_BODY
+    assert Redactor()(code) == code
 
 
 def test_only_the_key_itself_is_hidden() -> None:

@@ -18,7 +18,7 @@ KEY_RUN = re.compile(r"[A-Za-z0-9+/]{40,}")
 LINE_BREAK = re.compile(r"\n|\\n")
 MAX_KEY_LINE = 8000
 # Headers before the key data, and the short last lines after it.
-LINES_BEFORE_KEY = 5
+LINES_BEFORE_KEY = 8
 LINES_AFTER_KEY = 3
 KNOWN_FORMATS = re.compile(
     r"(?<![\w-])(?:"
@@ -101,7 +101,7 @@ def _key_end(text: str, position: int) -> int | None:
         if _has_key_data(line):
             end = stop
             other_lines = 0
-        else:
+        elif re.search("[A-Za-z]", line):
             other_lines += 1
             if other_lines > (LINES_BEFORE_KEY if end is None else LINES_AFTER_KEY):
                 break
