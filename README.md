@@ -27,7 +27,7 @@ export OPENCODE_API_KEY=...
 uv run latch run "Fix the failing tests and keep coverage up" --path /path/to/repo
 ```
 
-Latch works on a copy of your folder and does not change the original. Applying changes is switched off for now, even with `--apply`, because Latch cannot yet check the agent's work independently. When a run changes files, Latch saves them as a patch and prints the exact `git apply` command for it. Review the patch before you use it, especially if the run did not finish. If you edited one of the same files in the meantime, Latch tells you to merge by hand instead. The patch covers file contents, not symlinks or changed permissions. If Latch itself crashes, no patch is written, but `latch resume` can continue the session.
+Latch works on a copy of your folder and does not change the original. Applying changes is switched off for now, even with `--apply`, because Latch cannot yet check the agent's work independently. When a run changes files, Latch saves them as a patch and prints the exact `git apply` command for it. Review the patch before you use it, especially if the run did not finish. If you edited one of the same files in the meantime, Latch leaves it out of the patch and asks you to merge it by hand. The patch covers file contents only: it leaves out symlinks and changed permissions. If Latch itself crashes, no patch is written, but `latch resume` can continue the session.
 
 `latch` uses only OpenCode Go. To run a benchmark configuration:
 

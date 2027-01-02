@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -43,11 +43,12 @@ class TaskOutcome:
     paths: SessionPaths
     patch: str
     changed: list[str]
+    by_hand: list[str] = field(default_factory=list)
     verification: Verification | None = None
 
     def apply_decision(self) -> ApplyDecision:
         return decide_apply(
-            self.result.stop_reason, self.changed, self.patch, self.verification
+            self.result.stop_reason, self.changed, self.patch, self.verification, self.by_hand
         )
 
 
@@ -178,5 +179,5 @@ async def run_turn(
     finally:
         await client.aclose()
         await sandbox.close()
-    patch, changed = await asyncio.to_thread(diff_workspace, paths, source_dir)
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+    patch, changed, by_hand = await asyncio.to_thread(diff_workspace, paths, source_dir)
+    return TaskOutcome(result, paths, patch, changed, by_hand)

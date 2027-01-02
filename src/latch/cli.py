@@ -215,7 +215,9 @@ app.add_typer(eval_app, name="eval")
 
 def _print_blocked(console: Console, outcome: TaskOutcome, source: Path) -> None:
     console.print(
-        describe_blocked(outcome.apply_decision(), source, outcome.paths, outcome.changed),
+        describe_blocked(
+            outcome.apply_decision(), source, outcome.paths, outcome.patch, outcome.by_hand
+        ),
         markup=False,
         highlight=False,
         soft_wrap=True,
@@ -341,8 +343,8 @@ async def _run_task(
         await sandbox.close()
     if streamed:
         console.print()
-    patch, changed = diff_workspace(paths, source_dir)
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+    patch, changed, by_hand = diff_workspace(paths, source_dir)
+    return TaskOutcome(result, paths, patch, changed, by_hand)
 
 
 @app.command()
@@ -557,10 +559,10 @@ async def _resume_task(
     if streamed:
         console.print()
     if isinstance(source_raw, str) and Path(source_raw).is_dir():
-        patch, changed = diff_workspace(paths, Path(source_raw))
+        patch, changed, by_hand = diff_workspace(paths, Path(source_raw))
     else:
-        patch, changed = "", []
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+        patch, changed, by_hand = "", [], []
+    return TaskOutcome(result, paths, patch, changed, by_hand)
 
 
 @app.command()

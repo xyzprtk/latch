@@ -16,7 +16,7 @@ PASSED = Verification(verdict="passed", patch_sha256=patch_digest(PATCH))
 
 
 def test_verified_completed_change_is_allowed() -> None:
-    decision = decide_apply("completed", ["tests/test_a.py"], PATCH, PASSED)
+    decision = decide_apply("completed", ["tests/test_a.py"], PATCH, PASSED, [])
     assert decision.allowed
 
 
@@ -24,7 +24,7 @@ def test_verified_completed_change_is_allowed() -> None:
     "stop_reason", [*(r for r in STOP_REASONS if r != "completed"), "something_new", ""]
 )
 def test_unfinished_or_unknown_runs_are_blocked_even_when_verified(stop_reason: str) -> None:
-    decision = decide_apply(stop_reason, ["tests/test_a.py"], PATCH, PASSED)
+    decision = decide_apply(stop_reason, ["tests/test_a.py"], PATCH, PASSED, [])
     assert not decision.allowed
     assert "did not finish" in decision.reason
 
@@ -42,7 +42,7 @@ def test_unfinished_or_unknown_runs_are_blocked_even_when_verified(stop_reason: 
 def test_completed_runs_need_a_matching_pass(
     changed: list[str], verification: Verification | None, reason: str
 ) -> None:
-    decision = decide_apply("completed", changed, PATCH, verification)
+    decision = decide_apply("completed", changed, PATCH, verification, [])
     assert not decision.allowed
     assert reason in decision.reason
 
@@ -92,3 +92,24 @@ def test_apply_command_ignores_git_whitespace_settings(tmp_path: Path) -> None:
     )
     subprocess.run(shlex.split(apply_command(source, patch)), check=True)
     assert (source / "a.py").read_text(encoding="utf-8") == "x = 1  \n"
+
+
+def test_files_to_merge_by_hand_block_a_verified_change() -> None:
+    decision = decide_apply("completed", ["a.py", "b.py"], PATCH, PASSED, ["a.py"])
+    assert not decision.allowed
+    assert "merging by hand" in decision.reason
+
+
+def test_apply_command_ignores_git_line_ending_settings(tmp_path: Path) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "-C", str(source), "config", "core.autocrlf", "true"], check=True)
+    patch = tmp_path / "patch.diff"
+    patch.write_text(
+        "diff --git a/a.py b/a.py\nnew file mode 100644\n"
+        "--- /dev/null\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = 1\n",
+        encoding="utf-8",
+    )
+    subprocess.run(shlex.split(apply_command(source, patch)), check=True)
+    assert (source / "a.py").read_bytes() == b"x = 1\n"

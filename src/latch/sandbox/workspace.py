@@ -26,6 +26,8 @@ IGNORED_NAMES = {
     "htmlcov",
 }
 
+TOUCHED_FILE = "touched.json"
+
 
 class WorkspaceError(RuntimeError):
     pass
@@ -171,50 +173,74 @@ def _hash_or_none(path: Path | None) -> str | None:
     return _sha256(path) if path is not None and path.is_file() else None
 
 
+def _read_touched(paths: SessionPaths) -> set[str]:
+    path = paths.session_dir / TOUCHED_FILE
+    return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+
+
+def _write_touched(paths: SessionPaths, touched: set[str]) -> None:
+    (paths.session_dir / TOUCHED_FILE).write_text(json.dumps(sorted(touched)), encoding="utf-8")
+
+
 def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
     """Treat changes the user already applied by hand as part of the starting point."""
+    if not Path(original_dir).is_dir():
+        return
     manifest = _read_manifest(paths)
+    touched = _read_touched(paths)
     original = _iter_files(Path(original_dir))
     workspace = _iter_files(paths.workspace)
     for relative in set(manifest) | set(workspace):
         current = _hash_or_none(workspace.get(relative))
         if current != _hash_or_none(original.get(relative)):
             continue
+        touched.discard(relative)
         if current is None:
             manifest.pop(relative, None)
         else:
             manifest[relative] = current
     paths.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    _write_touched(paths, touched)
 
 
-def diff_workspace(paths: SessionPaths, original_dir: Path) -> tuple[str, list[str]]:
-    """Save a patch of the files the session changed. Files only the user changed stay out."""
+def diff_workspace(
+    paths: SessionPaths, original_dir: Path
+) -> tuple[str, list[str], list[str]]:
+    """Save a patch of the session's changes.
+
+    Returns the patch, all changed files, and those left out of the patch because
+    applying it would lose something: the user edited them too, or they became links.
+    """
     manifest = _read_manifest(paths)
+    touched = _read_touched(paths)
     original = _iter_files(Path(original_dir))
     workspace = _iter_files(paths.workspace)
     chunks: list[str] = []
     changed: list[str] = []
-    for relative in sorted(set(manifest) | set(workspace)):
+    by_hand: list[str] = []
+    for relative in sorted(set(manifest) | set(workspace) | touched):
         before = original.get(relative)
         after = workspace.get(relative)
-        after_hash = _hash_or_none(after)
-        if after_hash in (manifest.get(relative), _hash_or_none(before)):
+        before_hash, after_hash = _hash_or_none(before), _hash_or_none(after)
+        started_as = manifest.get(relative)
+        if after_hash == before_hash or (after_hash == started_as and relative not in touched):
             continue
         changed.append(relative)
-        chunks.extend(_file_patch(relative, before, after))
+        became_link = after is None and (
+            (paths.workspace / relative).exists()
+            or any(
+                (paths.workspace / part).is_symlink()
+                for part in (Path(relative), *Path(relative).parents)
+            )
+        )
+        if before_hash != started_as or became_link:
+            by_hand.append(relative)
+        else:
+            chunks.extend(_file_patch(relative, before, after))
     patch = "".join(chunks)
     paths.patch.write_bytes(patch.encode("utf-8"))
-    return patch, changed
-
-
-def edited_by_user(paths: SessionPaths, original_dir: Path, changed: list[str]) -> list[str]:
-    """Return the files in the patch that the user also edited during the session."""
-    manifest = _read_manifest(paths)
-    return [
-        relative
-        for relative in changed
-        if manifest.get(relative) != _hash_or_none(Path(original_dir) / relative)
-    ]
+    _write_touched(paths, touched | set(changed))
+    return patch, changed, by_hand
 
 
 def apply_workspace(paths: SessionPaths, original_dir: Path) -> list[str]:

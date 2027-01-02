@@ -368,7 +368,11 @@ class LatchApp(App[None]):
             lines.append(f"Changed files: {', '.join(outcome.changed)}")
             lines.append(
                 describe_blocked(
-                    outcome.apply_decision(), self._source, outcome.paths, outcome.changed
+                    outcome.apply_decision(),
+                    self._source,
+                    outcome.paths,
+                    outcome.patch,
+                    outcome.by_hand,
                 )
             )
         else:

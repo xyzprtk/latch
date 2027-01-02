@@ -747,7 +747,7 @@ async def test_usage_limit_still_shows_the_changes(tmp_path: Path) -> None:
         await pilot.press("y")
         await _until(pilot, lambda: _idle(app) and "Not applied" in _notes(app))
         assert "Changed files: new.txt" in _notes(app)
-        assert "git -C" in _notes(app)
+        assert "git -c" in _notes(app)
 
 
 async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> None:
@@ -779,7 +779,7 @@ async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> 
         await _dialog(pilot)
         await pilot.press("y")
         await _until(pilot, lambda: _idle(app) and _notes(app).count("Not applied") == 2)
-        assert "You also changed" not in _notes(app)
+        assert "Merge by hand" not in _notes(app)
         subprocess.run(
             ["git", "-C", str(source), "apply", str(app._paths.patch)], check=True
         )

@@ -16,6 +16,7 @@ from latch.core.events import StopReason
 from latch.core.loop import run_loop
 from latch.models.base import UsageLimitError
 from latch.models.scripted import ScriptedReply, tool_call
+from latch.sandbox.workspace import WorkspaceError
 
 COMMANDS = ["run", "resume", "chat"]
 STOP_REASONS = get_args(StopReason.__value__)
@@ -223,7 +224,7 @@ def _patch(source: Path) -> str:
 
 @pytest.mark.parametrize("command", COMMANDS)
 @pytest.mark.parametrize("edited", ["app.py", "new.txt", "old.txt"])
-def test_no_apply_command_when_the_user_edited_the_same_file(
+def test_file_edited_by_both_stays_out_of_the_patch(
     source: Path, monkeypatch: pytest.MonkeyPatch, command: str, edited: str
 ) -> None:
     _edit_during_run(
@@ -231,17 +232,18 @@ def test_no_apply_command_when_the_user_edited_the_same_file(
     )
     FakeClient.replies = _edits()
     result = _invoke(command, source)
-    assert f"You also changed: {edited}" in result.output
-    assert "git -C" not in result.output
+    assert f"Merge by hand: {edited}" in result.output
+    assert f"b/{edited}" not in _patch(source)
+    assert "git -c" in result.output
     assert (source / edited).read_text(encoding="utf-8") == "user edit\n"
 
 
-def test_no_apply_command_when_the_user_deleted_the_same_file(
+def test_file_the_user_deleted_stays_out_of_the_patch(
     source: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _edit_during_run(monkeypatch, (source / "app.py").unlink)
     FakeClient.replies = _edits()
-    assert "You also changed: app.py" in _invoke("run", source).output
+    assert "Merge by hand: app.py" in _invoke("run", source).output
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -257,8 +259,8 @@ def test_users_edits_to_other_files_stay_out_of_the_patch(
     _edit_during_run(monkeypatch, edit)
     FakeClient.replies = _edits()
     result = _invoke(command, source)
-    assert "You also changed" not in result.output
-    assert "git -C" in result.output
+    assert "Merge by hand" not in result.output
+    assert "git -c" in result.output
     assert "notes.txt" not in _patch(source)
     assert "mine.py" not in _patch(source)
 
@@ -271,7 +273,7 @@ def test_usage_limit_keeps_and_shows_the_patch(source: Path, command: str) -> No
     assert result.exit_code == 1
     assert "usage limit reached: limit" in result.output
     assert "Not applied: the run did not finish" in result.output
-    assert "git -C" in result.output
+    assert "git -c" in result.output
     assert "+++ b/new.txt" in _patch(source)
     assert _hashes(source) == before
 
@@ -280,9 +282,10 @@ def test_usage_limit_keeps_and_shows_the_patch(source: Path, command: str) -> No
 def test_refused_write_is_reported_as_a_failure(
     source: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    _edit_during_run(
-        monkeypatch, lambda: (source / "app.py").write_text("user edit\n", encoding="utf-8")
-    )
+    def refuse(*args: object) -> None:
+        raise WorkspaceError("changed meanwhile")
+
+    monkeypatch.setattr(cli, "apply_workspace", refuse)
     FakeClient.replies = _edits()
     _verify(monkeypatch)
     result = _invoke(command, source)
@@ -291,10 +294,46 @@ def test_refused_write_is_reported_as_a_failure(
     assert not (source / "new.txt").exists()
 
 
-def test_output_is_printed_without_emoji_replacement(source: Path) -> None:
+@pytest.mark.parametrize("command", COMMANDS)
+def test_output_is_printed_without_emoji_replacement(source: Path, command: str) -> None:
     folder = source.rename(source.with_name("job:a:x"))
     (folder / "app.py").write_text("'x:a:y'\n", encoding="utf-8")
     FakeClient.replies = _edits()
-    output = _invoke("run", folder).output
-    assert f"git -C {folder} apply" in output
+    output = _invoke(command, folder).output
+    assert f"-C {folder} apply" in output
     assert "-'x:a:y'" in output
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_verified_changes_are_blocked_when_a_file_needs_merging(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _edit_during_run(
+        monkeypatch, lambda: (source / "app.py").write_text("user edit\n", encoding="utf-8")
+    )
+    FakeClient.replies = _edits()
+    _verify(monkeypatch)
+    result = _invoke(command, source)
+    assert "Not applied: some files need merging by hand." in result.output
+    assert not (source / "new.txt").exists()
+
+
+def test_resume_accepts_changes_applied_by_hand(source: Path) -> None:
+    state = source.parent / "state"
+    options = ["--state-dir", str(state)]
+    env = {"OPENCODE_API_KEY": "k"}
+    FakeClient.replies = [_edits()[0], RuntimeError("simulated crash")]
+    CliRunner().invoke(cli.app, ["run", "go", "-C", str(source), *options], env=env, input="y\n")
+    session = next((state / "sessions").iterdir())
+    for name in ("new.txt", "app.py"):
+        (source / name).write_bytes((session / "workspace" / name).read_bytes())
+    FakeClient.replies = [
+        ScriptedReply(
+            tool_calls=[tool_call("bash", {"command": "echo 3 > app.py"}, call_id="c9")],
+            finish_reason="tool_calls",
+        ),
+        ScriptedReply(text="done"),
+    ]
+    result = CliRunner().invoke(cli.app, ["resume", session.name, *options], env=env)
+    assert "Merge by hand" not in result.output
+    assert "Changed files: app.py, old.txt" in result.output
