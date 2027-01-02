@@ -148,6 +148,18 @@ def test_delete_removes_the_files_and_the_log(state: Path) -> None:
     assert _delete(state, "other", "--yes").exit_code == 0
 
 
+def test_delete_removes_only_a_link_to_a_folder(state: Path) -> None:
+    folder = _add(state, "mine", RECENT)
+    target = folder.rename(state.parent / "moved")
+    (target / "workspace").chmod(0o755)
+    folder.symlink_to(target)
+    assert _delete(state, "mine", "--yes").exit_code == 0
+    assert not folder.is_symlink()
+    assert (target / "workspace" / "app.py").exists()
+    assert (target / "workspace").stat().st_mode & 0o777 == 0o755
+    assert _logged(state) == set()
+
+
 @pytest.mark.parametrize("session_id", ["trial", "gone", "..", "../repo", "", "."])
 def test_delete_refuses_what_is_not_a_user_session(state: Path, session_id: str) -> None:
     _add(state, "trial", OLD, user=False)

@@ -3,15 +3,20 @@ import os
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
+from latch.models.base import ModelError, ModelRequest
 from latch.models.openai_chat import OpenAIChatClient
+from latch.sandbox.base import ExecResult
 from latch.sandbox.local import LocalSandbox
 from latch.secrets import HIDDEN, Redactor, read_secret_values, secret_values
 from latch.tools.base import SessionToolState, ToolContext
 from latch.tools.files import EditFileTool, WriteFileTool
+from latch.tools.search import GrepInput, GrepTool
+from latch.tools.testing import RunTestsInput, RunTestsTool
 
-KEY_BODY = "MIIEmadeUpKeyBody+/=\n" * 3
+KEY_BODY = ("MIIEmadeUpKeyBody+/A" * 3 + "abcd\n") * 3 + "lastLine12==\n"
 
 
 @pytest.mark.parametrize(
@@ -26,10 +31,14 @@ KEY_BODY = "MIIEmadeUpKeyBody+/=\n" * 3
         "npm_" + "c3" * 18,
         "pypi-" + "d4" * 30,
         "sk_live_" + "e5" * 10,
-        "sk-proj-" + "f6" * 12,
+        "sk-proj-" + "F6" * 12,
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJl",
         f"-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}-----END RSA PRIVATE KEY-----",
-        f"-----BEGIN PRIVATE KEY-----\n{KEY_BODY}",
+        f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n{KEY_BODY}=aB3d\n"
+        "-----END PGP PRIVATE KEY BLOCK-----",
+        "-----BEGIN EC PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,A1B2\n\n"
+        f"{KEY_BODY}-----END EC PRIVATE KEY-----",
+        f"-----BEGIN PRIVATE KEY-----\n{KEY_BODY}-----END PRIVATE KEY-----".replace("\n", "\\n"),
     ],
 )
 def test_known_formats_are_hidden(secret: str) -> None:
@@ -50,9 +59,20 @@ def test_ordinary_text_stays(text: str) -> None:
     assert Redactor()(text) == text
 
 
-def test_a_key_header_in_code_does_not_hide_the_rest() -> None:
-    code = 'HEADER = "-----BEGIN PRIVATE KEY-----"\nprint("still here")\n'
-    assert 'print("still here")' in Redactor()(code)
+@pytest.mark.parametrize("numbered", [False, True])
+def test_a_key_without_its_end_is_hidden(numbered: bool) -> None:
+    lines = f"-----BEGIN PRIVATE KEY-----\n{KEY_BODY}".splitlines()[:-1]
+    text = "\n".join(f"{n:>5}  {line}" for n, line in enumerate(lines, 1) if numbered or line)
+    assert "MIIE" not in Redactor()(text)
+
+
+def test_key_markers_in_code_hide_nothing() -> None:
+    code = (
+        'BEGIN = "-----BEGIN PRIVATE KEY-----"\n\n\ndef strip(text):\n'
+        '    return text.replace(BEGIN, "").replace(END, "")\n\n\n'
+        'END = "-----END PRIVATE KEY-----"\n'
+    )
+    assert Redactor()(code) == code
 
 
 @pytest.mark.parametrize(
@@ -62,7 +82,11 @@ def test_a_key_header_in_code_does_not_hide_the_rest() -> None:
         ("export API_TOKEN='two words 12'", {"two words 12"}),
         ('{"client_secret": "json-Value-1"}', {"json-Value-1"}),
         ("api_key: yaml-Value-1\n", {"yaml-Value-1"}),
-        ("machine x login me password netrc-Value1", {"netrc-Value1"}),
+        ("DB_PASS=Value-1234\nSMTP_PW = Value-5678 # old", {"Value-1234", "Value-5678"}),
+        ("PASSWORD=correct horse Battery 9", {"correct horse Battery 9"}),
+        ("#OLD_TOKEN=Value-1234", {"Value-1234"}),
+        ('{"auths": {"r": {"auth": "dXNlcjpwYXNz"}}}', {"dXNlcjpwYXNz"}),
+        ("clientSecret: 'camel-Value-1'", {"camel-Value-1"}),
         ("DATABASE_URL=postgres://me:url-Pass-1@db/x", {"url-Pass-1"}),
         ("//registry.npmjs.org/:_authToken=npmrc-Value-1", {"npmrc-Value-1"}),
         ("PASSWORD=development", set()),
@@ -72,10 +96,40 @@ def test_a_key_header_in_code_does_not_hide_the_rest() -> None:
         ("AUTH_URL=http://localhost:8000", set()),
         ("HOST=Some-Value-123", set()),
         ("# the key configuration.", set()),
+        ("# Set the token Authorization header\n# password Required", set()),
+        ("AUTH_USER_MODEL=accounts.CustomUser", set()),
+        ("SECRET_BACKEND=django.contrib.auth.backends.ModelBackend", set()),
+        ("TOKEN_URL=/api/v1/token\nTOKEN_PATH=/api/v1/token\nTOKEN=/api/v1/token", set()),
+        ("KEYBOARD=us-international", set()),
+        ("TOKEN_LIFETIME=86400000", set()),
+        ("PUBLIC_KEY=Value-1234", set()),
     ],
 )
 def test_values_are_found_by_their_name(text: str, expected: set[str]) -> None:
     assert set(secret_values(text)) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (".netrc", "machine x login me password made-Up-Value1"),
+        (".pgpass", "localhost:5432:db:me:made-Up-Value1\n"),
+        (".htpasswd", "me:made-Up-Value1\n"),
+        (".git-credentials", "https://me:made-Up-Value1@code.example\n"),
+    ],
+)
+def test_password_files_have_their_own_layout(tmp_path: Path, name: str, text: str) -> None:
+    (tmp_path / name).write_text(text)
+    assert read_secret_values(tmp_path, [name]) == {"made-Up-Value1"}
+
+
+@pytest.mark.parametrize("marker", ["pyvenv.cfg", "conda-meta"])
+def test_an_environment_folder_named_env_is_not_read(tmp_path: Path, marker: str) -> None:
+    (tmp_path / ".env" / "lib").mkdir(parents=True)
+    (tmp_path / ".env" / "lib" / "settings.txt").write_text("key = some.Value-1234")
+    assert read_secret_values(tmp_path, [".env"]) == {"some.Value-1234"}
+    (tmp_path / ".env" / marker).touch()
+    assert read_secret_values(tmp_path, [".env"]) == set()
 
 
 def test_values_are_hidden_also_inside_json() -> None:
@@ -104,7 +158,12 @@ def test_only_ordinary_files_are_read(tmp_path: Path) -> None:
 
 
 def test_hiding_is_fast_on_large_text() -> None:
-    texts = ["key" * 100_000, "-----BEGIN PRIVATE KEY-----" * 2_000, "eyJ" * 100_000, "a" * 300_000]
+    texts = [
+        *("key" * 100_000, "key=" * 75_000, "key:" * 75_000, "a://" * 75_000, "eyJ" * 100_000),
+        *("-----BEGIN PRIVATE KEY-----" * 2_000, "a" * 300_000, "sk-" + "a" * 300_000),
+        "-----BEGIN PRIVATE KEY-----" + ("a" * 39 + "\n") * 7_000,
+        "-----BEGIN PRIVATE KEY-----" + ("a" * 64 + "\n") * 4_000,
+    ]
     start = time.perf_counter()
     for text in texts:
         Redactor(["Value-123"])(text)
@@ -126,6 +185,54 @@ async def test_a_hidden_value_is_never_written_to_a_file(tmp_path: Path) -> None
         assert result.is_error
         assert "stands for a secret" in result.content
     assert file.read_text() == 'token = "real"\n'
+
+
+async def test_cut_text_leaves_no_part_of_a_secret(tmp_path: Path) -> None:
+    token = "ghp_" + "a1" * 20
+    (tmp_path / "long.txt").write_text("find " + "x " * 135 + token + " y" * 300)
+    context = ToolContext(
+        sandbox=LocalSandbox(tmp_path), session_id="s", state=SessionToolState(), hide=Redactor()
+    )
+    found = await GrepTool().run(GrepInput(pattern="find"), context)
+    assert found.content.startswith("long.txt:1: find x x")
+    assert len(found.content) == len("long.txt:1: ") + 300
+    assert HIDDEN in found.content
+    assert "ghp_" not in found.content
+
+
+async def test_failure_details_are_hidden_before_they_are_cut(tmp_path: Path) -> None:
+    trace = "x " * 590 + "ghp_" + "a1" * 20
+    report = f'<r><testcase name="t"><failure message="m">{trace}</failure></testcase></r>'
+
+    class ReportSandbox(LocalSandbox):
+        async def exec(self, command: str, timeout_s: float) -> ExecResult:
+            del timeout_s
+            return ExecResult(0, report if command.startswith("cat ") else "", "")
+
+    context = ToolContext(
+        sandbox=ReportSandbox(tmp_path),
+        session_id="s",
+        state=SessionToolState(),
+        hide=Redactor(),
+    )
+    result = await RunTestsTool().run(RunTestsInput(), context)
+    assert "x x x" in result.content
+    assert "ghp_" not in result.content
+
+
+async def test_the_api_key_is_hidden_in_rejected_requests() -> None:
+    def reject(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text=f"bad {request.headers['Authorization']}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as http:
+        client = OpenAIChatClient(
+            api_key="key-123", base_url="http://x", usage_url="", http_client=http
+        )
+        with pytest.raises(ModelError) as error:
+            async for _ in client.complete(ModelRequest(model="m", messages=[], tools=[])):
+                pass
+    assert HIDDEN in str(error.value)
+    assert "key-123" not in str(error.value)
 
 
 def test_the_api_key_is_hidden_in_provider_errors() -> None:

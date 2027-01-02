@@ -354,6 +354,7 @@ async def run_loop(
         session_id=log.session_id,
         sandbox=sandbox,
         state=SessionToolState(),
+        hide=log.hide,
     )
     tool_definitions = tools.definitions()
     started_at = clock()

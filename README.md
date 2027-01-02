@@ -39,15 +39,15 @@ Before anything is sent, Latch shows the folder, the provider's address and what
 
 Secrets that Latch knows about are replaced with `[hidden by Latch]` in what the model receives, in the session log, and in traces and exports. These are your API key, common token formats such as GitHub and AWS keys, and passwords and keys that Latch reads from the files it left out. Three limits to know:
 
-- A password that is a plain lowercase word, is shorter than 8 characters, or appears only in an ordinary source file is not recognised. Nor is one inside a folder that Git ignores, and encoding a secret also gets past this.
+- Latch looks in the left-out files for names such as `DB_PASSWORD` or `api_key`. It does not recognise a value that is a single plain word, a path or a web address, is shorter than 8 characters, or has a name that gives no hint. It also misses values in files over 1 MB, in folders that Git ignores, and in ordinary source files. A secret that was encoded, or cut short by another tool, gets through as well.
 - The session's copy of your project and the saved patch are not changed, so a secret in an ordinary source file is still there.
 - The agent cannot use its file tools to write the replacement text over a real value, but a shell command could. Review the patch.
 
-Sessions are stored in files that only you can open. Latch removes a session 30 days after its last use, and `latch delete <session-id>` removes one now. Benchmark trials are never removed this way.
+Sessions are stored in files that only you can open. When you next use Latch, it removes sessions that were not used for 30 days, and `latch delete <session-id>` removes one now. Benchmark trials are never removed this way.
 
 The state folder (`~/.local/state/latch`, or `--state-dir`) and your project must not be inside each other. Sessions made by an older Latch, which did not leave these files out, cannot be resumed.
 
-`latch` uses only OpenCode Go. To run a benchmark configuration:
+By default Latch uses OpenCode Go, and it is the only provider tested so far. To run a benchmark configuration:
 
 ```sh
 uv run latch eval run --config full --split all --trials 5 \

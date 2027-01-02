@@ -306,14 +306,16 @@ def test_secrets_stay_out_of_requests_logs_traces_and_exports(
     provider.deltas = [
         call_delta("read_file", {"path": "app.py"}),
         call_delta("bash", {"command": long_output}),
+        call_delta("grep", {"pattern": "find"}),
     ]
+    (source / "long.txt").write_text("find " + "x " * 135 + TOKEN)
     monkeypatch.setattr(
         cli, "_chat_policy", lambda state, console: cli.PermissionPolicy.headless()
     )
     message = f"use {ENV_PASSWORD} and {API_KEY}"
     result = _cli(source, command, message, "-C", str(source), answers="y\n")
     assert result.exit_code == 0, result.output
-    assert len(provider.requests) >= 3
+    assert len(provider.requests) >= 4
     trace = _cli(source, "trace", _session(source))
     assert trace.exit_code == 0
     session = _state(source) / "sessions" / _session(source)
@@ -330,7 +332,7 @@ def test_secrets_stay_out_of_requests_logs_traces_and_exports(
     }
     for place, text in places.items():
         assert text, place
-        for secret in (ENV_PASSWORD, TOKEN, API_KEY):
+        for secret in (ENV_PASSWORD, TOKEN[:12], API_KEY):
             assert secret not in text, place
         if place != "trace":
             assert "[hidden by Latch]" in text, place
@@ -377,8 +379,11 @@ def test_older_logs_are_hidden_when_resumed_traced_and_exported(
 
 def test_state_files_are_private(source: Path, provider: FakeProvider) -> None:
     del provider
-    assert _run(source, "y\n").exit_code == 0
     state = _state(source)
+    state.mkdir(mode=0o700)
+    (state / "latch.db").touch(mode=0o644)
+    (state / "sessions").mkdir(mode=0o755)
+    assert _run(source, "y\n").exit_code == 0
     session = state / "sessions" / _session(source)
     for folder in (state, state / "sessions", session):
         assert stat.S_IMODE(folder.stat().st_mode) == 0o700

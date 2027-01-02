@@ -72,7 +72,9 @@ def user_sessions(state_dir: Path) -> dict[str, tuple[str, datetime | None]]:
 
 def delete_session(state_dir: Path, session_id: str) -> None:
     folder = session_paths(state_dir, session_id).session_dir
-    if folder.is_dir():
+    if folder.is_symlink():
+        folder.unlink()
+    elif folder.is_dir():
         for parent, names, _ in os.walk(folder):
             for name in names:
                 path = os.path.join(parent, name)
