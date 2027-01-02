@@ -119,9 +119,10 @@
      "id": "c1",
      "name": "edit_file",
      "arguments": {
-      "do": "write"
+      "do": "write",
+      "path": "changed.txt"
      },
-     "raw_arguments": "{\"do\": \"write\"}"
+     "raw_arguments": "{\"do\": \"write\", \"path\": \"changed.txt\"}"
     }
    ],
    "finish_reason": "tool_calls",
@@ -138,9 +139,10 @@
    "event_type": "tool_started",
    "tool_call_id": "c1",
    "name": "edit_file",
-   "raw_arguments": "{\"do\": \"write\"}",
+   "raw_arguments": "{\"do\": \"write\", \"path\": \"changed.txt\"}",
    "arguments": {
-    "do": "write"
+    "do": "write",
+    "path": "changed.txt"
    }
   },
   {
@@ -158,7 +160,7 @@
    "event_type": "tool_finished",
    "tool_call_id": "c1",
    "name": "edit_file",
-   "result": "Tests: write a.txt",
+   "result": "Tests: write changed.txt",
    "duration_ms": 2000,
    "is_error": false,
    "truncated": false
@@ -169,7 +171,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 4,
-   "estimated_input_tokens": 289,
+   "estimated_input_tokens": 297,
    "attempt": 1
   },
   {
@@ -233,7 +235,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 6,
-   "estimated_input_tokens": 311,
+   "estimated_input_tokens": 319,
    "attempt": 1
   },
   {
@@ -297,7 +299,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 8,
-   "estimated_input_tokens": 1427,
+   "estimated_input_tokens": 1435,
    "attempt": 1
   },
   {
@@ -314,8 +316,8 @@
    "event_type": "context_edited",
    "action": "cleared",
    "description": "Cleared 1 old tool result(s) from context",
-   "tokens_before": 1683,
-   "tokens_after": 599,
+   "tokens_before": 1691,
+   "tokens_after": 606,
    "summary": null,
    "input_tokens": 0,
    "output_tokens": 0,
@@ -334,17 +336,17 @@
    "event_type": "context_edited",
    "action": "compacted",
    "description": "Summarized 4 earlier message(s) into one summary",
-   "tokens_before": 599,
+   "tokens_before": 606,
    "tokens_after": 593,
    "summary": "A summary.",
-   "input_tokens": 125,
+   "input_tokens": 132,
    "output_tokens": 3,
    "cached_tokens": 0,
-   "cost_usd": 2.055e-05,
+   "cost_usd": 2.16e-05,
    "usage_estimated": true,
    "cleared_tool_call_ids": [],
    "compacted_start_index": 6,
-   "summary_message": "[Conversation summary of earlier work]\nA summary.\n\n[Harness record]\nFiles changed by tools: none recorded\nTests run: Tests: ok a.txt"
+   "summary_message": "[Conversation summary of earlier work]\nA summary.\n\n[Harness record]\nFiles changed by tools: changed.txt\nTests run: Tests: ok a.txt"
   },
   {
    "seq": 22,
@@ -352,10 +354,10 @@
    "event_type": "session_finished",
    "stop_reason": "max_time",
    "steps": 3,
-   "input_tokens": 425,
+   "input_tokens": 432,
    "output_tokens": 33,
    "cached_tokens": 15,
-   "cost_usd": 0.03002055,
+   "cost_usd": 0.0300216,
    "duration_ms": 11000,
    "cost_incomplete": false,
    "provider_wait_s": 0.0
@@ -405,16 +407,17 @@
        "id": "c1",
        "name": "edit_file",
        "arguments": {
-        "do": "write"
+        "do": "write",
+        "path": "changed.txt"
        },
-       "raw_arguments": "{\"do\": \"write\"}"
+       "raw_arguments": "{\"do\": \"write\", \"path\": \"changed.txt\"}"
       }
      ]
     },
     {
      "role": "tool",
      "tool_call_id": "c1",
-     "content": "Tests: write a.txt",
+     "content": "Tests: write changed.txt",
      "is_error": false,
      "truncated": false
     }
@@ -450,16 +453,17 @@
        "id": "c1",
        "name": "edit_file",
        "arguments": {
-        "do": "write"
+        "do": "write",
+        "path": "changed.txt"
        },
-       "raw_arguments": "{\"do\": \"write\"}"
+       "raw_arguments": "{\"do\": \"write\", \"path\": \"changed.txt\"}"
       }
      ]
     },
     {
      "role": "tool",
      "tool_call_id": "c1",
-     "content": "Tests: write a.txt",
+     "content": "Tests: write changed.txt",
      "is_error": false,
      "truncated": false
     },
@@ -517,16 +521,17 @@
        "id": "c1",
        "name": "edit_file",
        "arguments": {
-        "do": "write"
+        "do": "write",
+        "path": "changed.txt"
        },
-       "raw_arguments": "{\"do\": \"write\"}"
+       "raw_arguments": "{\"do\": \"write\", \"path\": \"changed.txt\"}"
       }
      ]
     },
     {
      "role": "tool",
      "tool_call_id": "c1",
-     "content": "Tests: write a.txt",
+     "content": "Tests: write changed.txt",
      "is_error": false,
      "truncated": false
     },
@@ -595,7 +600,7 @@
     },
     {
      "role": "user",
-     "content": "assistant: Working.\n[tool calls: edit_file({\"do\": \"write\"})]\n\ntool (c1): Tests: write a.txt\n\nassistant: Working.\n[tool calls: run_tests({\"do\": \"ok\"})]\n\ntool (c1): Tests: ok a.txt"
+     "content": "assistant: Working.\n[tool calls: edit_file({\"do\": \"write\", \"path\": \"changed.txt\"})]\n\ntool (c1): Tests: write changed.txt\n\nassistant: Working.\n[tool calls: run_tests({\"do\": \"ok\"})]\n\ntool (c1): Tests: ok a.txt"
     }
    ],
    "tools": [],
@@ -612,10 +617,10 @@
   "stop_reason": "max_time",
   "final_text": "",
   "steps": 3,
-  "input_tokens": 425,
+  "input_tokens": 432,
   "output_tokens": 33,
   "cached_tokens": 15,
-  "cost_usd": 0.03002055,
+  "cost_usd": 0.0300216,
   "duration_ms": 11000,
   "cost_incomplete": false,
   "provider_wait_s": 0.0,

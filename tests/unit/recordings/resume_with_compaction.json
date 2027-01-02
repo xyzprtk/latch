@@ -13,7 +13,7 @@
    "seq": 2,
    "schema_version": 1,
    "event_type": "user_message",
-   "text": "do the thing",
+   "text": "use Made-Up-Value-77",
    "origin": "human"
   },
   {
@@ -101,7 +101,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 5,
-   "estimated_input_tokens": 324,
+   "estimated_input_tokens": 327,
    "attempt": 1
   },
   {
@@ -165,7 +165,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 7,
-   "estimated_input_tokens": 1441,
+   "estimated_input_tokens": 1444,
    "attempt": 1
   },
   {
@@ -182,8 +182,8 @@
    "event_type": "context_edited",
    "action": "cleared",
    "description": "Cleared 3 old tool result(s) from context",
-   "tokens_before": 1697,
-   "tokens_after": 610,
+   "tokens_before": 1700,
+   "tokens_after": 613,
    "summary": null,
    "input_tokens": 0,
    "output_tokens": 0,
@@ -204,8 +204,8 @@
    "event_type": "context_edited",
    "action": "compacted",
    "description": "Summarized 3 earlier message(s) into one summary",
-   "tokens_before": 610,
-   "tokens_after": 603,
+   "tokens_before": 613,
+   "tokens_after": 606,
    "summary": "A summary.",
    "input_tokens": 130,
    "output_tokens": 3,
@@ -222,7 +222,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 5,
-   "estimated_input_tokens": 347,
+   "estimated_input_tokens": 350,
    "attempt": 1
   },
   {
@@ -233,11 +233,11 @@
    "reasoning_text": null,
    "tool_calls": [],
    "finish_reason": "stop",
-   "input_tokens": 347,
+   "input_tokens": 350,
    "output_tokens": 3,
    "cached_tokens": 0,
    "usage_estimated": true,
-   "cost_usd": 5.3849999999999994e-05,
+   "cost_usd": 5.43e-05,
    "latency_ms": 0
   },
   {
@@ -246,10 +246,10 @@
    "event_type": "session_finished",
    "stop_reason": "completed",
    "steps": 3,
-   "input_tokens": 634,
+   "input_tokens": 637,
    "output_tokens": 21,
    "cached_tokens": 5,
-   "cost_usd": 0.06007515000000001,
+   "cost_usd": 0.06007560000000001,
    "duration_ms": 6000,
    "cost_incomplete": false,
    "provider_wait_s": 0.0
@@ -265,7 +265,7 @@
     },
     {
      "role": "user",
-     "content": "do the thing"
+     "content": "use [hidden by Latch]"
     },
     {
      "role": "assistant",
@@ -323,7 +323,7 @@
     },
     {
      "role": "user",
-     "content": "do the thing"
+     "content": "use [hidden by Latch]"
     },
     {
      "role": "assistant",
@@ -421,7 +421,7 @@
     },
     {
      "role": "user",
-     "content": "do the thing"
+     "content": "use [hidden by Latch]"
     },
     {
      "role": "user",
@@ -469,10 +469,10 @@
   "stop_reason": "completed",
   "final_text": "All done.",
   "steps": 3,
-  "input_tokens": 634,
+  "input_tokens": 637,
   "output_tokens": 21,
   "cached_tokens": 5,
-  "cost_usd": 0.06007515000000001,
+  "cost_usd": 0.06007560000000001,
   "duration_ms": 6000,
   "cost_incomplete": false,
   "provider_wait_s": 0.0,

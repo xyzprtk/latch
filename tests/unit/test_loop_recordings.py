@@ -132,7 +132,10 @@ def _calls(*actions: str | tuple[str, str], cost: float = 0.01) -> ScriptedReply
     calls = []
     for number, action in enumerate(actions, 1):
         name, do = action if isinstance(action, tuple) else ("act", action)
-        calls.append(tool_call(name, {"do": do}, call_id=f"c{number}"))
+        arguments: dict[str, object] = {"do": do}
+        if name in ("write_file", "edit_file"):
+            arguments["path"] = "changed.txt"
+        calls.append(tool_call(name, arguments, call_id=f"c{number}"))
     usage = TokenUsage(input_tokens=100, output_tokens=10, cached_tokens=5)
     return ScriptedReply(
         text="Working.",
@@ -225,6 +228,7 @@ SCENARIOS = {
         [_calls("fail", "fail", ("write_file", "write"), "fail"), DONE]
     ),
     "cut_off_reply": Scenario([ScriptedReply(text="half", finish_reason="length"), DONE]),
+    "cut_off_tool_call": Scenario([replace(_calls("ok"), finish_reason="length"), DONE]),
     "empty_reply_once": Scenario([ScriptedReply(), _calls("ok"), ScriptedReply(), DONE]),
     "empty_reply_twice": Scenario([ScriptedReply(), ScriptedReply()]),
     "reply_without_an_end": Scenario([ScriptedReply(fragments=[TextDelta(text="half")])]),
@@ -289,6 +293,27 @@ SCENARIOS = {
     "context_too_long_twice": Scenario(
         [ContextLengthError("too long"), ContextLengthError("still too long")]
     ),
+    "context_too_long_again_later": Scenario(
+        [
+            *FORCED,
+            ScriptedReply(text="A summary."),
+            _calls("medium"),
+            _calls("medium"),
+            ContextLengthError("too long"),
+            ScriptedReply(text="Another summary."),
+            DONE,
+        ],
+        context=SMALL,
+    ),
+    "real_token_counts_clear_earlier": Scenario(
+        [
+            _calls("medium"),
+            replace(_calls("medium"), usage=TokenUsage(input_tokens=3000, output_tokens=10)),
+            DONE,
+        ],
+        context=SMALL,
+    ),
+    "small_window_shortens_replies": Scenario([DONE], context=ContextConfig(window_tokens=900)),
     "context_too_long_to_send": Scenario([], context=ContextConfig(window_tokens=40)),
     "interrupted_resume": Scenario([_calls("ok"), DONE], earlier=True),
     "interrupted_resume_at_the_step_limit": Scenario(
@@ -324,7 +349,7 @@ def _write_interrupted_session(log: SessionStore) -> None:
         config={},
         fingerprint="earlier",
     )
-    log.emit(UserMessageEvent, text="do the thing")
+    SessionStore(log.db_path, log.session_id).emit(UserMessageEvent, text=f"use {SECRET}")
     calls = [
         tool_call("edit_file", {"path": "b.txt"}, call_id="e1"),
         tool_call("run_tests", {}, call_id="e2"),

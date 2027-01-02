@@ -13,7 +13,7 @@
    "seq": 2,
    "schema_version": 1,
    "event_type": "user_message",
-   "text": "do the thing",
+   "text": "use Made-Up-Value-77",
    "origin": "human"
   },
   {
@@ -108,7 +108,7 @@
    "event_type": "model_request",
    "model": "deepseek-v4.1-flash",
    "message_count": 6,
-   "estimated_input_tokens": 333,
+   "estimated_input_tokens": 336,
    "attempt": 1
   },
   {
@@ -119,11 +119,11 @@
    "reasoning_text": null,
    "tool_calls": [],
    "finish_reason": "stop",
-   "input_tokens": 333,
+   "input_tokens": 336,
    "output_tokens": 3,
    "cached_tokens": 0,
    "usage_estimated": true,
-   "cost_usd": 5.174999999999999e-05,
+   "cost_usd": 5.2199999999999995e-05,
    "latency_ms": 0
   },
   {
@@ -132,10 +132,10 @@
    "event_type": "session_finished",
    "stop_reason": "completed",
    "steps": 1,
-   "input_tokens": 333,
+   "input_tokens": 336,
    "output_tokens": 3,
    "cached_tokens": 0,
-   "cost_usd": 5.174999999999999e-05,
+   "cost_usd": 5.2199999999999995e-05,
    "duration_ms": 1000,
    "cost_incomplete": false,
    "provider_wait_s": 0.0
@@ -151,7 +151,7 @@
     },
     {
      "role": "user",
-     "content": "do the thing"
+     "content": "use [hidden by Latch]"
     },
     {
      "role": "assistant",
@@ -212,10 +212,10 @@
   "stop_reason": "completed",
   "final_text": "All done.",
   "steps": 1,
-  "input_tokens": 333,
+  "input_tokens": 336,
   "output_tokens": 3,
   "cached_tokens": 0,
-  "cost_usd": 5.174999999999999e-05,
+  "cost_usd": 5.2199999999999995e-05,
   "duration_ms": 1000,
   "cost_incomplete": false,
   "provider_wait_s": 0.0,

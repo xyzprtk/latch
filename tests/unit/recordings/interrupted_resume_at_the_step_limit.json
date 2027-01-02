@@ -13,7 +13,7 @@
    "seq": 2,
    "schema_version": 1,
    "event_type": "user_message",
-   "text": "do the thing",
+   "text": "use Made-Up-Value-77",
    "origin": "human"
   },
   {
