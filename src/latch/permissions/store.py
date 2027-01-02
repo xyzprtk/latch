@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from latch.permissions.policy import PermissionRule
+from latch.private import write_private
 
 
 class PermissionStoreError(ValueError):
@@ -51,7 +52,6 @@ def load_rules(path: Path) -> list[PermissionRule]:
 
 def save_rules(path: Path, rules: list[PermissionRule]) -> None:
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload: list[dict[str, Any]] = [
         {
             "tool": rule.tool,
@@ -61,9 +61,7 @@ def save_rules(path: Path, rules: list[PermissionRule]) -> None:
         }
         for rule in rules
     ]
-    temp = path.with_name(f"{path.name}.tmp")
-    temp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temp.replace(path)
+    write_private(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
 
 
 def append_rule(path: Path, rule: PermissionRule) -> list[PermissionRule]:

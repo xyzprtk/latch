@@ -166,7 +166,8 @@ class RunTestsTool:
         if total == 0:
             lines.insert(0, "No tests found.")
         if failures:
-            lines.extend(_format_failures(failures))
+            hidden = [(name, text, ctx.hide(trace)) for name, text, trace in failures]
+            lines.extend(_format_failures(hidden))
         return ToolResult(content="\n".join(lines))
 
 

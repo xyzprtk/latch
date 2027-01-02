@@ -5,7 +5,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -354,6 +354,7 @@ async def run_loop(
         session_id=log.session_id,
         sandbox=sandbox,
         state=SessionToolState(),
+        hide=log.hide,
     )
     tool_definitions = tools.definitions()
     started_at = clock()
@@ -375,10 +376,11 @@ async def run_loop(
     empty_replies = 0
     human_wait_s = 0.0
 
+    user_task = log.hide(user_task)
     existing_events = log.events() if resume else []
     if existing_events:
         repaired = repair_session(log.db_path, log.session_id)
-        messages = rebuild_conversation(repaired)
+        messages = rebuild_conversation([log.hide_event(event) for event in repaired])
         for existing_event in repaired:
             if isinstance(existing_event, ModelResponseEvent) and not fresh_budget:
                 budget.steps += 1
@@ -911,6 +913,7 @@ async def run_loop(
                             is_error=True,
                         )
 
+            tool_result = replace(tool_result, content=log.hide(tool_result.content))
             tool_result = _cap_tool_result(tool_result, call.id, artifacts_dir)
             if call.name in ("write_file", "edit_file") and isinstance(call.arguments, dict):
                 path_value = call.arguments.get("path")
@@ -1045,7 +1048,7 @@ async def run_loop(
         duration_ms=duration_ms,
         cost_incomplete=cost_incomplete,
         provider_wait_s=provider_wait_s,
-        usage_limit=str(pending_error) if pending_error is not None else None,
+        usage_limit=log.hide(str(pending_error)) if pending_error is not None else None,
     )
     if pending_error is not None and raise_usage_limit:
         raise pending_error

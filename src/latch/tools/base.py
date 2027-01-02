@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -23,6 +24,7 @@ class ToolContext:
     session_id: str
     sandbox: Sandbox
     state: SessionToolState
+    hide: Callable[[str], str] = str
 
 
 class Tool(Protocol):

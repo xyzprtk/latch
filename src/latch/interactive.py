@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +24,6 @@ from latch.tools.search import GrepTool, ListFilesTool
 from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
 
-CONFIRMATIONS_FILE = "confirmed_directories.json"
 PERMISSIONS_FILE = "permissions.json"
 
 
@@ -65,28 +63,6 @@ def default_registry() -> ToolRegistry:
             CoverageReportTool(),
         ]
     )
-
-
-def confirmed_directories(state_dir: Path) -> list[str]:
-    path = Path(state_dir) / CONFIRMATIONS_FILE
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    if not isinstance(data, list):
-        return []
-    return [item for item in data if isinstance(item, str)]
-
-
-def save_confirmed_directory(source: Path, state_dir: Path) -> None:
-    confirmed = {*confirmed_directories(state_dir), str(source)}
-    state_dir.mkdir(parents=True, exist_ok=True)
-    path = state_dir / CONFIRMATIONS_FILE
-    temp = path.with_name(f"{path.name}.tmp")
-    temp.write_text(json.dumps(sorted(confirmed), indent=2) + "\n", encoding="utf-8")
-    temp.replace(path)
 
 
 def interactive_policy(

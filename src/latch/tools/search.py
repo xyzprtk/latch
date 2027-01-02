@@ -1,5 +1,6 @@
 import re
 import shlex
+from collections.abc import Callable
 
 from pydantic import BaseModel, Field
 
@@ -52,6 +53,8 @@ if not matches:
     print("No files found.")
 """
 
+MAX_LINE_CHARS = 300
+
 _GREP_SCRIPT = """
 import os
 import re
@@ -88,7 +91,8 @@ for path in candidates:
     rel = os.path.relpath(path, root).replace(os.sep, "/")
     for line_no, line in enumerate(text.splitlines(), start=1):
         if regex.search(line):
-            print(f"{rel}:{line_no}: {line[:300]}")
+            place = f"{rel}:{line_no}: "
+            print(f"{len(place)}\\t{place}{line[:4000]}")
             count += 1
             if count >= limit:
                 print(f"... stopped after {limit} matches")
@@ -138,6 +142,18 @@ class GrepInput(BaseModel):
     max_results: int = Field(default=100, ge=1, le=500)
 
 
+def _cut_lines(output: str, hide: Callable[[str], str]) -> str:
+    """Cut long matches after secrets are hidden, so that no part of a secret is left."""
+    lines = []
+    for line in output.split("\n"):
+        length, tab, match = line.partition("\t")
+        if tab and length.isdecimal():
+            place = int(length)
+            line = match[:place] + hide(match[place:])[:MAX_LINE_CHARS]
+        lines.append(line)
+    return "\n".join(lines)
+
+
 class GrepTool:
     name = "grep"
     description = (
@@ -167,4 +183,4 @@ class GrepTool:
         if result.exit_code != 0:
             detail = result.stderr or result.stdout or f"exit code {result.exit_code}"
             return ToolResult(content=f"grep failed: {detail.strip()}", is_error=True)
-        return ToolResult(content=result.stdout.rstrip())
+        return ToolResult(content=_cut_lines(result.stdout, ctx.hide).rstrip())

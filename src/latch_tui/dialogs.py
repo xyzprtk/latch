@@ -21,19 +21,18 @@ class ConfirmFolder(ModalScreen[bool]):
         Binding("n,escape", "answer(False)", "Do not send"),
     ]
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, details: str) -> None:
         super().__init__()
         self._folder = folder
+        self._details = details
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield Static("Send this folder to the model?", classes="dialog-title")
             yield Static(str(self._folder), classes="dialog-subject", markup=False)
-            yield Static(
-                "Latch copies the folder and sends the contents of files it reads to "
-                "OpenCode Go. Only use it on open-source code. "
-                "You will be asked once per folder."
-            )
+            with VerticalScroll(classes="dialog-details"):
+                yield Static(self._details, markup=False)
+                yield Static("Only use it on open-source code.")
             with Horizontal(classes="dialog-buttons"):
                 yield Button("[u]N[/u]o, do not send", id="no")
                 yield Button("[u]Y[/u]es, send", id="yes")

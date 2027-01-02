@@ -12,6 +12,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from latch.private import private_folder
 from latch.sandbox.admission import (
     IGNORED_NAMES,
     SECRET,
@@ -132,7 +133,8 @@ def create_session_workspace(
     if paths.session_dir.exists():
         raise WorkspaceError(f"Session directory already exists: {paths.session_dir}")
     admission = admit(source, include)
-    paths.session_dir.mkdir(parents=True)
+    private_folder(paths.session_dir.parent)
+    paths.session_dir.mkdir(mode=0o700)
     try:
         for folder in (paths.artifacts, paths.base, paths.workspace):
             folder.mkdir()
@@ -172,10 +174,19 @@ def create_session_workspace(
     return paths
 
 
-def describe_left_out(paths: SessionPaths) -> str | None:
-    """Say which files the session cannot see, most sensitive first."""
+def _read_left_out(paths: SessionPaths) -> dict[str, str]:
     path = paths.session_dir / LEFT_OUT_FILE
     left_out: dict[str, str] = json.loads(path.read_text("utf-8")) if path.exists() else {}
+    return left_out
+
+
+def left_out_secrets(paths: SessionPaths) -> list[str]:
+    return [name for name, reason in _read_left_out(paths).items() if reason == SECRET]
+
+
+def describe_left_out(paths: SessionPaths) -> str | None:
+    """Say which files the session cannot see, most sensitive first."""
+    left_out = _read_left_out(paths)
     if not left_out:
         return None
     ordered = sorted(left_out.items(), key=lambda item: (item[1] != SECRET, item))

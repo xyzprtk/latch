@@ -160,6 +160,11 @@ ModalScreen {
     color: $text-accent;
 }
 
+.dialog-details {
+    height: auto;
+    max-height: 40vh;
+}
+
 .dialog-request {
     height: auto;
     max-height: 30vh;

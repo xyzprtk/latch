@@ -19,7 +19,8 @@ from typer.testing import CliRunner
 
 import latch.cli as cli
 from latch.config import ConfigError, Settings
-from latch.interactive import TurnClient, save_confirmed_directory
+from latch.consent import consent_for, save_consent
+from latch.interactive import TurnClient
 from latch.models.base import (
     AttemptStarted,
     Finished,
@@ -71,7 +72,7 @@ def _app(
     (source / "app.py").write_text("x = 1\n", encoding="utf-8")
     state = tmp_path / "state"
     if confirmed:
-        save_confirmed_directory(source, state)
+        save_consent(consent_for(source, Settings().base_url), state)
     return LatchApp(
         source=source,
         state_dir=state,
