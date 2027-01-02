@@ -19,6 +19,7 @@ from textual.worker import Worker
 
 from latch.apply import describe_blocked
 from latch.config import ConfigError, Settings
+from latch.consent import consent_for, describe_consent, load_consents, save_consent
 from latch.core.events import (
     ContextEditedEvent,
     Event,
@@ -32,18 +33,17 @@ from latch.interactive import (
     TaskOutcome,
     TurnClient,
     TurnSandbox,
-    confirmed_directories,
     interactive_policy,
     run_turn,
-    save_confirmed_directory,
 )
 from latch.permissions.policy import PermissionRule, PromptAnswer
 from latch.sandbox.admission import WorkspaceError, check_folders, display_name
 from latch.sandbox.workspace import (
     SessionPaths,
-    create_session_workspace,
     describe_left_out,
 )
+from latch.secrets import Redactor
+from latch.sessions import describe_removed, remove_old_sessions, session_redactor, start_session
 from latch.telemetry.tracing import export_trace_in_background
 from latch_tui.dialogs import AskPermission, ConfirmFolder
 from latch_tui.text import clean_text, format_duration
@@ -55,9 +55,13 @@ QUIT_AGAIN_S = 2.0
 
 class ObservedSessionStore(SessionStore):
     def __init__(
-        self, db_path: Path, session_id: str, listener: Callable[[Event], None]
+        self,
+        db_path: Path,
+        session_id: str,
+        redactor: Redactor,
+        listener: Callable[[Event], None],
     ) -> None:
-        super().__init__(db_path, session_id=session_id)
+        super().__init__(db_path, session_id, redactor)
         self._listener = listener
 
     def emit(self, event_cls: type[TEvent], **fields: Any) -> TEvent:
@@ -349,25 +353,31 @@ class LatchApp(App[None]):
 
     async def _confirm_folder(self) -> bool:
         check_folders(self._source, self._state_dir)
-        if str(self._source) in confirmed_directories(self._state_dir):
+        consent = consent_for(self._source, self._settings.base_url)
+        if consent in load_consents(self._state_dir):
             return True
-        if not await self._ask(ConfirmFolder(self._source)):
+        details = describe_consent(consent, self._state_dir)
+        if not await self._ask(ConfirmFolder(self._source, details)):
             return False
-        save_confirmed_directory(self._source, self._state_dir)
+        save_consent(consent, self._state_dir)
         return True
 
     async def _open_session(self) -> tuple[ObservedSessionStore, SessionPaths]:
         if self._store is None or self._paths is None:
             session_id = uuid.uuid4().hex
+            removed = await asyncio.to_thread(remove_old_sessions, self._state_dir)
+            if removed:
+                self._transcript.note(describe_removed(removed))
             self._paths = await asyncio.to_thread(
-                create_session_workspace, self._source, self._state_dir, session_id
+                start_session, self._source, self._state_dir, session_id
             )
             self._transcript.artifacts = self._paths.artifacts
             left_out = describe_left_out(self._paths)
             if left_out is not None:
                 self._transcript.note(left_out)
+            redactor = await asyncio.to_thread(session_redactor, self._paths, self._source)
             self._store = ObservedSessionStore(
-                self._state_dir / "latch.db", session_id, self._on_session_event
+                self._state_dir / "latch.db", session_id, redactor, self._on_session_event
             )
         return self._store, self._paths
 

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 import sys
 import uuid
 from dataclasses import replace
@@ -20,27 +21,27 @@ from latch.config import (
     DEFAULT_MODEL,
     DEFAULT_SANDBOX_IMAGE,
     DEFAULT_SANDBOX_RUNTIME,
-    DEFAULT_USAGE_URL,
     ConfigError,
     Settings,
+    check_base_url,
     default_state_dir,
     load_settings,
     read_api_key,
+    usage_url_for,
 )
+from latch.consent import consent_for, describe_consent, load_consents, save_consent
 from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
-from latch.core.events import SessionFinishedEvent, SessionStartedEvent
+from latch.core.events import Event, SessionFinishedEvent, SessionStartedEvent
 from latch.core.limits import Limits
 from latch.core.loop import run_loop
-from latch.core.session import SessionStore, SessionStoreError, read_events
+from latch.core.session import SessionStore, SessionStoreError, hide_in_event, read_events
 from latch.interactive import (
     PERMISSIONS_FILE,
     TaskOutcome,
-    confirmed_directories,
     default_registry,
     interactive_policy,
     run_turn,
-    save_confirmed_directory,
 )
 from latch.models.base import ModelError
 from latch.models.openai_chat import OpenAIChatClient
@@ -61,10 +62,17 @@ from latch.sandbox.workspace import (
     SessionPaths,
     accept_applied_changes,
     apply_workspace,
-    create_session_workspace,
     describe_left_out,
     diff_workspace,
     session_paths,
+)
+from latch.sessions import (
+    delete_session,
+    describe_removed,
+    remove_old_sessions,
+    session_redactor,
+    start_session,
+    user_sessions,
 )
 from latch.telemetry.timeline import render_timeline
 from latch.telemetry.tracing import export_trace_in_background
@@ -85,24 +93,40 @@ from latch_bench.task import FAMILIES, TaskError, load_tasks
 from latch_bench.validate import validate_tasks
 
 
-def _confirm_directory(source: Path, state_dir: Path) -> None:
-    source = Path(source).resolve()
-    key = str(source)
-    state_dir = Path(state_dir)
+def _agree_to_send(
+    subject: Path, state_dir: Path, base_url: str, *, current_url: str | None = None
+) -> None:
+    """Ask before anything is sent, unless the user agreed to the same thing before."""
+    consent = consent_for(subject, base_url)
+    changed = current_url is not None and current_url.rstrip("/") != base_url.rstrip("/")
+    if not changed and consent in load_consents(state_dir):
+        return
+    typer.echo(f"Latch needs your agreement for {display_name(str(subject))}")
+    typer.echo(describe_consent(consent, state_dir))
+    if changed:
+        typer.echo(f"Your settings now use {current_url}, but this session keeps its own address.")
+    try:
+        agreed = typer.confirm("Send this to the provider?", default=False)
+    except typer.Abort:
+        agreed = False
+    if not agreed:
+        typer.echo(f"Cancelled: {subject} was not confirmed. Nothing was sent.", err=True)
+        raise typer.Exit(code=1)
+    save_consent(consent, state_dir)
+
+
+def _check_folders(source: Path, state_dir: Path) -> None:
     try:
         check_folders(source, state_dir)
     except WorkspaceError as exc:
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
-    if key in confirmed_directories(state_dir):
-        return
-    typer.echo(
-        f"First run for {key}: Latch will read this directory and send its file "
-        "contents to the OpenCode Go provider."
-    )
-    if not typer.confirm(f"Send the contents of {key} to the provider?", default=False):
-        raise typer.Abort()
-    save_confirmed_directory(source, state_dir)
+
+
+def _remove_old_sessions(state_dir: Path, *, keep: str | None = None) -> None:
+    removed = remove_old_sessions(state_dir, keep=keep)
+    if removed:
+        typer.echo(describe_removed(removed))
 
 
 def _settings_from_options(
@@ -154,9 +178,20 @@ def _settings_from_options(
     )
 
 
+def _read_hidden_events(state_dir: Path, session_id: str) -> list[Event]:
+    """Read a session's events. Older logs may hold secrets, so hide them here as well."""
+    events = read_events(state_dir / "latch.db", session_id)
+    started = events[0] if events else None
+    source = started.config.get("source_dir") if isinstance(started, SessionStartedEvent) else None
+    redactor = session_redactor(
+        session_paths(state_dir, session_id), Path(source) if isinstance(source, str) else None
+    )
+    return [hide_in_event(event, redactor) for event in events]
+
+
 def _export_session_trace(state_dir: Path, session_id: str) -> None:
     try:
-        events = read_events(Path(state_dir) / "latch.db", session_id)
+        events = _read_hidden_events(state_dir, session_id)
     except SessionStoreError:
         return
     if events:
@@ -211,7 +246,7 @@ def _make_client(settings: Settings) -> OpenAIChatClient:
     return OpenAIChatClient(
         api_key=read_api_key(),
         base_url=settings.base_url,
-        usage_url=DEFAULT_USAGE_URL,
+        usage_url=usage_url_for(settings.base_url),
         timeout_s=60.0,
     )
 
@@ -299,7 +334,7 @@ async def _run_task(
     include: list[str],
 ) -> TaskOutcome:
     session_id = uuid.uuid4().hex
-    paths = create_session_workspace(source_dir, state_dir, session_id, include)
+    paths = start_session(source_dir, state_dir, session_id, include)
     _print_left_out(console, paths)
     sandbox = ContainerSandbox(
         workspace=paths.workspace,
@@ -308,11 +343,13 @@ async def _run_task(
         runtime=settings.sandbox_runtime,
     )
     await sandbox.start()
-    store = SessionStore(state_dir / "latch.db", session_id=session_id)
+    store = SessionStore(
+        state_dir / "latch.db", session_id, session_redactor(paths, source_dir)
+    )
     client = OpenAIChatClient(
         api_key=api_key,
         base_url=settings.base_url,
-        usage_url=DEFAULT_USAGE_URL,
+        usage_url=usage_url_for(settings.base_url),
         timeout_s=60.0,
     )
     streamed = False
@@ -458,11 +495,9 @@ def run(
         compaction=compaction,
         doom_loop=doom_loop,
     )
-    try:
-        _confirm_directory(source, state)
-    except typer.Abort as exc:
-        typer.echo(f"Cancelled: {source} was not confirmed for sending.", err=True)
-        raise typer.Exit(code=1) from exc
+    _check_folders(source, state)
+    _agree_to_send(source, state, settings.base_url)
+    _remove_old_sessions(state)
     console = Console(stderr=False, emoji=False)
     try:
         outcome = asyncio.run(
@@ -499,6 +534,7 @@ def run(
 async def _resume_task(
     store: SessionStore,
     started: SessionStartedEvent,
+    base_url: str,
     state_dir: Path,
     api_key: str,
     console: Console,
@@ -534,8 +570,8 @@ async def _resume_task(
     await sandbox.start()
     client = OpenAIChatClient(
         api_key=api_key,
-        base_url=DEFAULT_BASE_URL,
-        usage_url=DEFAULT_USAGE_URL,
+        base_url=base_url,
+        usage_url=usage_url_for(base_url),
         timeout_s=60.0,
     )
     streamed = False
@@ -607,8 +643,7 @@ def resume(
 ) -> None:
     state = (state_dir or default_state_dir()).resolve()
     try:
-        store = SessionStore(state / "latch.db", session_id=session_id)
-        events = store.events()
+        events = read_events(state / "latch.db", session_id)
     except (SessionStoreError, OSError) as exc:
         typer.echo(f"Could not open session: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -627,22 +662,23 @@ def resume(
         typer.echo("Session already completed.", err=True)
         raise typer.Exit(code=1)
     source_raw = started.config.get("source_dir")
-    if isinstance(source_raw, str) and Path(source_raw).is_dir():
-        try:
-            _confirm_directory(Path(source_raw), state)
-        except typer.Abort as exc:
-            typer.echo(
-                f"Cancelled: {source_raw} was not confirmed for sending.", err=True
-            )
-            raise typer.Exit(code=1) from exc
+    recorded = Path(source_raw) if isinstance(source_raw, str) else None
+    paths = session_paths(state, session_id)
     try:
         api_key = read_api_key()
+        base_url = check_base_url(str(started.config.get("base_url", DEFAULT_BASE_URL)))
+        current_url = load_settings().base_url
     except ConfigError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
+    if recorded is not None and recorded.is_dir():
+        _check_folders(recorded, state)
+    _agree_to_send(recorded or paths.workspace, state, base_url, current_url=current_url)
+    _remove_old_sessions(state, keep=session_id)
+    store = SessionStore(state / "latch.db", session_id, session_redactor(paths, recorded))
     console = Console(stderr=False, emoji=False)
     try:
-        outcome = asyncio.run(_resume_task(store, started, state, api_key, console))
+        outcome = asyncio.run(_resume_task(store, started, base_url, state, api_key, console))
     except KeyboardInterrupt as exc:
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130) from exc
@@ -650,9 +686,7 @@ def resume(
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     _export_session_trace(state, session_id)
-    source = Path(source_raw) if isinstance(source_raw, str) else None
-    if source is not None and not source.is_dir():
-        source = None
+    source = recorded if recorded is not None and recorded.is_dir() else None
     _display_outcome(console, outcome, source)
     _exit_on_usage_limit(outcome)
     if outcome.result.stop_reason != "completed":
@@ -676,7 +710,7 @@ def trace(
 ) -> None:
     state = (state_dir or default_state_dir()).resolve()
     try:
-        events = read_events(state / "latch.db", session_id)
+        events = _read_hidden_events(state, session_id)
     except (SessionStoreError, OSError) as exc:
         typer.echo(f"Could not read session: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -685,6 +719,42 @@ def trace(
         raise typer.Exit(code=1)
     typer.echo(render_timeline(events))
     export_trace_in_background(events)
+
+
+@app.command()
+def delete(
+    session_id: Annotated[str, typer.Argument(help="Session id to delete.")],
+    state_dir: Annotated[
+        Path | None,
+        typer.Option("--state-dir", help="Where the SQLite database and sessions live."),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Delete without asking.")] = False,
+) -> None:
+    """Delete a session: its copy of the project, its patch and its log."""
+    state = (state_dir or default_state_dir()).resolve()
+    try:
+        session = user_sessions(state).get(session_id)
+    except (OSError, sqlite3.Error) as exc:
+        typer.echo(f"Could not read sessions: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if session is None:
+        typer.echo(
+            f"No session {session_id!r} with a recorded project folder. "
+            "Latch does not delete others, because they may belong to a benchmark.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    typer.echo(f"Session {session_id} for {display_name(session[0])}")
+    typer.echo("This deletes its copy of the project, its patch and its log.")
+    if not yes and not typer.confirm("Delete it?", default=False):
+        typer.echo("Kept.")
+        raise typer.Exit(code=1)
+    try:
+        delete_session(state, session_id)
+    except (OSError, sqlite3.Error) as exc:
+        typer.echo(f"Could not delete all of session {session_id}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    typer.echo("Deleted.")
 
 
 def _chat_policy(state_dir: Path, console: Console) -> PermissionPolicy:
@@ -748,7 +818,7 @@ async def _chat_turn(
     client = OpenAIChatClient(
         api_key=api_key,
         base_url=settings.base_url,
-        usage_url=DEFAULT_USAGE_URL,
+        usage_url=usage_url_for(settings.base_url),
         timeout_s=60.0,
     )
     streamed = False
@@ -863,11 +933,9 @@ def chat(
         compaction=compaction,
         doom_loop=doom_loop,
     )
-    try:
-        _confirm_directory(source, state)
-    except typer.Abort as exc:
-        typer.echo(f"Cancelled: {source} was not confirmed for sending.", err=True)
-        raise typer.Exit(code=1) from exc
+    _check_folders(source, state)
+    _agree_to_send(source, state, settings.base_url)
+    _remove_old_sessions(state)
 
     message: str | None = task
     if message is None:
@@ -882,12 +950,12 @@ def chat(
     policy = _chat_policy(state, console)
     session_id = uuid.uuid4().hex
     try:
-        paths = create_session_workspace(source, state, session_id, include or [])
+        paths = start_session(source, state, session_id, include or [])
     except WorkspaceError as exc:
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     _print_left_out(console, paths)
-    store = SessionStore(state / "latch.db", session_id=session_id)
+    store = SessionStore(state / "latch.db", session_id, session_redactor(paths, source))
     while message is not None:
         has_events = bool(store.events())
         try:

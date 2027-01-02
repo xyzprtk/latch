@@ -349,20 +349,20 @@ def test_cli_first_run_confirmation_is_required_once_per_directory(
     ]
     denied = runner.invoke(cli.app, args, env={"OPENCODE_API_KEY": "k"}, input="n\n")
     assert denied.exit_code == 1
-    assert "First run for" in denied.output
+    assert "needs your agreement for" in denied.output
     assert str(source.resolve()) in denied.output
     assert not (tmp_path / "state" / "latch.db").exists()
 
     FakeClient.replies = [ScriptedReply(text="ok")]
     accepted = runner.invoke(cli.app, args, env={"OPENCODE_API_KEY": "k"}, input="y\n")
     assert accepted.exit_code == 0, accepted.output
-    confirmations = tmp_path / "state" / "confirmed_directories.json"
+    confirmations = tmp_path / "state" / "consents.json"
     assert str(source.resolve()) in confirmations.read_text(encoding="utf-8")
 
     FakeClient.replies = [ScriptedReply(text="ok again")]
     second = runner.invoke(cli.app, args, env={"OPENCODE_API_KEY": "k"}, input="")
     assert second.exit_code == 0, second.output
-    assert "First run for" not in second.output
+    assert "needs your agreement for" not in second.output
 
 
 def test_cli_loads_model_from_config_file(

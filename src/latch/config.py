@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
@@ -51,6 +52,24 @@ def default_config_path() -> Path:
 
 class ConfigError(RuntimeError):
     pass
+
+
+def check_base_url(base_url: str) -> str:
+    try:
+        parts = urlsplit(base_url)
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ConfigError("base_url must be an http or https address")
+    if parts.username is not None or parts.password is not None:
+        raise ConfigError("base_url must not contain a user name or password")
+    return base_url
+
+
+def usage_url_for(base_url: str) -> str:
+    """Return where to check the usage limit. Only OpenCode Go has such an address."""
+    return DEFAULT_USAGE_URL if base_url.rstrip("/") == DEFAULT_BASE_URL else ""
 
 
 @dataclass(frozen=True)
@@ -160,6 +179,8 @@ def load_settings(
             continue
         default = Settings().__dict__[field_name]
         values[field_name] = _coerce(field_name, raw, default)
+    if "base_url" in values:
+        check_base_url(values["base_url"])
     try:
         return Settings(**values)
     except (TypeError, ValueError) as exc:
