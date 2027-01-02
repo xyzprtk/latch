@@ -42,7 +42,7 @@ from latch.interactive import (
     run_turn,
     save_confirmed_directory,
 )
-from latch.models.base import ModelError, UsageLimitError
+from latch.models.base import ModelError
 from latch.models.openai_chat import OpenAIChatClient
 from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import (
@@ -59,6 +59,7 @@ from latch.sandbox.container import ContainerSandbox
 from latch.sandbox.workspace import (
     SessionPaths,
     WorkspaceError,
+    accept_applied_changes,
     apply_workspace,
     create_session_workspace,
     diff_workspace,
@@ -221,6 +222,12 @@ def _print_blocked(console: Console, outcome: TaskOutcome, source: Path) -> None
     )
 
 
+def _exit_on_usage_limit(outcome: TaskOutcome) -> None:
+    if outcome.result.usage_limit is not None:
+        typer.echo(f"OpenCode Go usage limit reached: {outcome.result.usage_limit}", err=True)
+        raise typer.Exit(code=1)
+
+
 def _apply_if_allowed(console: Console, outcome: TaskOutcome, source: Path) -> bool:
     if not outcome.apply_decision().allowed:
         return False
@@ -240,8 +247,10 @@ def _display_outcome(console: Console, outcome: TaskOutcome, source: Path | None
         soft_wrap=True,
     )
     console.print(f"Workspace: {outcome.paths.workspace}", soft_wrap=True)
-    console.print(f"Patch: {outcome.paths.patch}", soft_wrap=True)
-    if outcome.changed:
+    if source is None:
+        console.print("The original folder is missing, so changes cannot be listed.")
+    elif outcome.changed:
+        console.print(f"Patch: {outcome.paths.patch}", soft_wrap=True)
         console.print(f"Changed files: {', '.join(outcome.changed)}", soft_wrap=True)
         if len(outcome.patch) <= 12000:
             console.print(outcome.patch, markup=False, soft_wrap=True)
@@ -325,6 +334,7 @@ async def _run_task(
                 compact_enabled=settings.compaction_enabled,
             ),
             doom_loop_enabled=settings.doom_loop_enabled,
+            raise_usage_limit=False,
         )
     finally:
         await client.aclose()
@@ -428,7 +438,7 @@ def run(
     except typer.Abort as exc:
         typer.echo(f"Cancelled: {source} was not confirmed for sending.", err=True)
         raise typer.Exit(code=1) from exc
-    console = Console(stderr=False)
+    console = Console(stderr=False, emoji=False)
     try:
         outcome = asyncio.run(
             _run_task(
@@ -443,9 +453,6 @@ def run(
     except KeyboardInterrupt as exc:
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130) from exc
-    except UsageLimitError as exc:
-        typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
     except (WorkspaceError, SandboxError, ModelError) as exc:
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -455,6 +462,7 @@ def run(
     if outcome.result.stop_reason == "cancelled":
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130)
+    _exit_on_usage_limit(outcome)
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
         raise typer.Exit(code=1)
@@ -486,6 +494,9 @@ async def _resume_task(
         if isinstance(raw_temperature, (int, float))
         else None
     )
+    source_raw = config.get("source_dir")
+    if isinstance(source_raw, str) and Path(source_raw).is_dir():
+        accept_applied_changes(paths, Path(source_raw))
     raw_effort = config.get("reasoning_effort")
     reasoning_effort = raw_effort if isinstance(raw_effort, str) and raw_effort else None
     sandbox = ContainerSandbox(
@@ -538,13 +549,13 @@ async def _resume_task(
                 compact_enabled=bool(config.get("compaction_enabled", True)),
             ),
             doom_loop_enabled=bool(config.get("doom_loop_enabled", True)),
+            raise_usage_limit=False,
         )
     finally:
         await client.aclose()
         await sandbox.close()
     if streamed:
         console.print()
-    source_raw = config.get("source_dir")
     if isinstance(source_raw, str) and Path(source_raw).is_dir():
         patch, changed = diff_workspace(paths, Path(source_raw))
     else:
@@ -603,15 +614,12 @@ def resume(
     except ConfigError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-    console = Console(stderr=False)
+    console = Console(stderr=False, emoji=False)
     try:
         outcome = asyncio.run(_resume_task(store, started, state, api_key, console))
     except KeyboardInterrupt as exc:
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130) from exc
-    except UsageLimitError as exc:
-        typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
     except (WorkspaceError, SandboxError, ModelError) as exc:
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -620,6 +628,7 @@ def resume(
     if source is not None and not source.is_dir():
         source = None
     _display_outcome(console, outcome, source)
+    _exit_on_usage_limit(outcome)
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
         raise typer.Exit(code=1)
@@ -835,7 +844,7 @@ def chat(
         if not message or message in ("/quit", "/exit", "quit", "exit"):
             return
 
-    console = Console(stderr=False)
+    console = Console(stderr=False, emoji=False)
     policy = _chat_policy(state, console)
     session_id = uuid.uuid4().hex
     paths = create_session_workspace(source, state, session_id)
@@ -868,9 +877,6 @@ def chat(
             if not message or message in ("/quit", "/exit", "quit", "exit"):
                 break
             continue
-        except UsageLimitError as exc:
-            typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
         except (WorkspaceError, SandboxError, ModelError) as exc:
             typer.echo(f"Latch error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
@@ -906,6 +912,7 @@ def chat(
                     )
         else:
             console.print("No file changes.")
+        _exit_on_usage_limit(outcome)
         try:
             message = input("latch> ").strip()
         except (EOFError, KeyboardInterrupt):

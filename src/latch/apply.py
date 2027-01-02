@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from latch.sandbox.workspace import SessionPaths, edited_since_start
+from latch.sandbox.workspace import SessionPaths, edited_by_user
 
 
 @dataclass(frozen=True)
@@ -47,7 +47,7 @@ def decide_apply(
 def apply_command(source: Path, patch: Path) -> str:
     """Return the git command that applies the patch by hand."""
     source = source.resolve()
-    command = ["git", "-C", str(source), "apply"]
+    command = ["git", "-C", str(source), "apply", "--whitespace=nowarn"]
     # Without --directory, git silently skips the patch in a subfolder of a repository.
     root = next((path for path in (source, *source.parents) if (path / ".git").exists()), source)
     if root != source:
@@ -59,12 +59,17 @@ def describe_blocked(
     decision: ApplyDecision, source: Path, paths: SessionPaths, changed: list[str]
 ) -> str:
     lines = [f"Not applied: {decision.reason}"]
-    edited = edited_since_start(paths, source, changed)
+    edited = edited_by_user(paths, source, changed)
     if edited:
-        lines.append(
-            f"Warning: changed in your folder since the session started: {', '.join(edited)}. "
-            "The patch may undo those edits."
-        )
-    lines.append("The changes are saved as a patch. Review it, then apply it yourself with:")
-    lines.append(apply_command(source, paths.patch))
+        lines += [
+            f"You also changed: {', '.join(edited)}",
+            "The patch would undo your edits to these files, so merge them by hand.",
+            f"Patch: {paths.patch}",
+            f"Session copy: {paths.workspace}",
+        ]
+    else:
+        lines += [
+            "The changes are saved as a patch. Review it, then apply it yourself with:",
+            apply_command(source, paths.patch),
+        ]
     return "\n".join(lines)

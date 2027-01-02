@@ -18,7 +18,7 @@ from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import PermissionPolicy, PermissionPrompt, PermissionRule
 from latch.permissions.store import append_rule
 from latch.sandbox.base import Sandbox, SandboxError
-from latch.sandbox.workspace import SessionPaths, diff_workspace
+from latch.sandbox.workspace import SessionPaths, accept_applied_changes, diff_workspace
 from latch.tools.files import EditFileTool, ReadFileTool, WriteFileTool
 from latch.tools.registry import ToolRegistry
 from latch.tools.search import GrepTool, ListFilesTool
@@ -142,6 +142,7 @@ async def run_turn(
     snapshot["source_dir"] = str(source_dir)
     snapshot["chat"] = True
     try:
+        await asyncio.to_thread(accept_applied_changes, paths, source_dir)
         await _start_sandbox(sandbox)
         result = await run_loop(
             log=store,
@@ -166,6 +167,7 @@ async def run_turn(
             resume=resume,
             new_user_message=resume,
             fresh_budget=True,
+            raise_usage_limit=False,
             context_config=ContextConfig(
                 window_tokens=settings.context_window_tokens,
                 clear_enabled=settings.clearing_enabled,

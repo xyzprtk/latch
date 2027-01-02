@@ -27,6 +27,7 @@ from latch.models.base import (
     RetryableModelError,
     StreamEvent,
     TextDelta,
+    UsageLimitError,
 )
 from latch.models.scripted import ScriptedModel, ScriptedReply, tool_call
 from latch.permissions.policy import PermissionRule
@@ -466,7 +467,7 @@ async def test_cancel_during_a_reply(tmp_path: Path, key: str) -> None:
 
 
 async def test_cancel_during_a_command_stops_it(tmp_path: Path) -> None:
-    command = "sleep 0.6; echo late > late.txt"
+    command = "sleep 1.5; echo late > late.txt"
     clients: list[TurnClient] = [
         FakeModel(
             [
@@ -487,7 +488,7 @@ async def test_cancel_during_a_command_stops_it(tmp_path: Path) -> None:
         await pilot.press("escape")
         await _until(pilot, lambda: _idle(app))
         assert _tool_states(app) == ["stopped"]
-        await pilot.pause(0.7)
+        await pilot.pause(1.6)
         assert app._paths is not None
         assert not (app._paths.workspace / "late.txt").exists()
         await _assert_next_message_works(pilot, app, clients)
@@ -735,3 +736,51 @@ async def test_cancel_while_waiting_to_retry(tmp_path: Path) -> None:
         assert FakeSandbox.closed == 1
         await _assert_next_message_works(pilot, app, clients)
     assert _original(tmp_path) == {"app.py": "x = 1\n"}
+
+
+async def test_usage_limit_still_shows_the_changes(tmp_path: Path) -> None:
+    model = FakeModel([_write_call("new.txt"), UsageLimitError("limit")])
+    app = _app(tmp_path, lambda settings: model)
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        await pilot.press("y")
+        await _until(pilot, lambda: _idle(app) and "Not applied" in _notes(app))
+        assert "Changed files: new.txt" in _notes(app)
+        assert "git -C" in _notes(app)
+
+
+async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> None:
+    clients: list[TurnClient] = [
+        FakeModel([_write_call("new.txt"), ScriptedReply(text="one")]),
+        FakeModel(
+            [
+                ScriptedReply(
+                    tool_calls=[tool_call("bash", {"command": "echo more >> new.txt"})],
+                    finish_reason="tool_calls",
+                ),
+                ScriptedReply(text="two"),
+            ]
+        ),
+    ]
+    app = _app(tmp_path, lambda settings: clients.pop(0))
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        await pilot.press("y")
+        await _until(pilot, lambda: _idle(app) and "Not applied" in _notes(app))
+        assert app._paths is not None
+        source = tmp_path / "repo"
+        subprocess.run(["git", "init", "-q", str(source)], check=True)
+        subprocess.run(
+            ["git", "-C", str(source), "apply", str(app._paths.patch)], check=True
+        )
+        await _send(pilot, "more")
+        await _dialog(pilot)
+        await pilot.press("y")
+        await _until(pilot, lambda: _idle(app) and _notes(app).count("Not applied") == 2)
+        assert "You also changed" not in _notes(app)
+        subprocess.run(
+            ["git", "-C", str(source), "apply", str(app._paths.patch)], check=True
+        )
+        assert (source / "new.txt").read_text() == "x\nmore\n"

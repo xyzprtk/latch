@@ -14,6 +14,7 @@ import latch.interactive as interactive
 from latch.apply import Verification, patch_digest
 from latch.core.events import StopReason
 from latch.core.loop import run_loop
+from latch.models.base import UsageLimitError
 from latch.models.scripted import ScriptedReply, tool_call
 
 COMMANDS = ["run", "resume", "chat"]
@@ -171,13 +172,14 @@ def test_chat_does_not_offer_to_apply_unverified_changes(source: Path) -> None:
     assert "Apply these changes" not in result.output
 
 
+@pytest.mark.parametrize("answer", ["n", "", "maybe"])
 def test_chat_keeps_verified_changes_when_declined(
-    source: Path, monkeypatch: pytest.MonkeyPatch
+    source: Path, monkeypatch: pytest.MonkeyPatch, answer: str
 ) -> None:
     before = _hashes(source)
     FakeClient.replies = _edits()
     _verify(monkeypatch)
-    result = _invoke("chat", source, chat_input="y\ny\ny\nn\n")
+    result = _invoke("chat", source, chat_input=f"y\ny\ny\n{answer}\n")
     assert "Apply these changes" in result.output
     assert "Changes kept in session copy" in result.output
     assert _hashes(source) == before
@@ -196,27 +198,103 @@ def test_resume_with_a_missing_original_says_so(
     monkeypatch.setattr(cli, "run_loop", loop)
     result = _invoke("resume", source)
     assert result.exit_code == 1
-    assert "original folder" in result.output
+    assert "original folder is missing" in result.output
+    assert "No file changes." not in result.output
+    assert str(source.parent / "state") in result.output
     assert not source.exists()
 
 
-@pytest.mark.parametrize("command", COMMANDS)
-@pytest.mark.parametrize("edited", ["app.py", "new.txt", "unrelated.py", None])
-def test_patch_that_would_undo_the_users_edit_is_flagged(
-    source: Path, monkeypatch: pytest.MonkeyPatch, command: str, edited: str | None
+def _edit_during_run(
+    monkeypatch: pytest.MonkeyPatch, edit: Callable[[], object]
 ) -> None:
-    FakeClient.replies = _edits()
-
     async def loop(**kwargs: Any) -> Any:
         result = await run_loop(**kwargs)
-        if edited:
-            (source / edited).write_text("user edit\n", encoding="utf-8")
+        edit()
         return result
 
     monkeypatch.setattr(cli, "run_loop", loop)
     monkeypatch.setattr(interactive, "run_loop", loop)
+
+
+def _patch(source: Path) -> str:
+    patches = (source.parent / "state").glob("sessions/*/patch.diff")
+    return max(patches, key=lambda path: path.stat().st_mtime_ns).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("edited", ["app.py", "new.txt", "old.txt"])
+def test_no_apply_command_when_the_user_edited_the_same_file(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str, edited: str
+) -> None:
+    _edit_during_run(
+        monkeypatch, lambda: (source / edited).write_text("user edit\n", encoding="utf-8")
+    )
+    FakeClient.replies = _edits()
     result = _invoke(command, source)
-    warning = f"Warning: changed in your folder since the session started: {edited}"
-    assert (warning in result.output) == (edited is not None)
-    if edited:
-        assert (source / edited).read_text(encoding="utf-8") == "user edit\n"
+    assert f"You also changed: {edited}" in result.output
+    assert "git -C" not in result.output
+    assert (source / edited).read_text(encoding="utf-8") == "user edit\n"
+
+
+def test_no_apply_command_when_the_user_deleted_the_same_file(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _edit_during_run(monkeypatch, (source / "app.py").unlink)
+    FakeClient.replies = _edits()
+    assert "You also changed: app.py" in _invoke("run", source).output
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_users_edits_to_other_files_stay_out_of_the_patch(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    (source / "notes.txt").write_text("before\n", encoding="utf-8")
+
+    def edit() -> None:
+        (source / "notes.txt").write_text("user edit\n", encoding="utf-8")
+        (source / "mine.py").write_text("user file\n", encoding="utf-8")
+
+    _edit_during_run(monkeypatch, edit)
+    FakeClient.replies = _edits()
+    result = _invoke(command, source)
+    assert "You also changed" not in result.output
+    assert "git -C" in result.output
+    assert "notes.txt" not in _patch(source)
+    assert "mine.py" not in _patch(source)
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_usage_limit_keeps_and_shows_the_patch(source: Path, command: str) -> None:
+    before = _hashes(source)
+    FakeClient.replies = [_edits()[0], UsageLimitError("limit")]
+    result = _invoke(command, source)
+    assert result.exit_code == 1
+    assert "usage limit reached: limit" in result.output
+    assert "Not applied: the run did not finish" in result.output
+    assert "git -C" in result.output
+    assert "+++ b/new.txt" in _patch(source)
+    assert _hashes(source) == before
+
+
+@pytest.mark.parametrize("command", ["run", "resume"])
+def test_refused_write_is_reported_as_a_failure(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _edit_during_run(
+        monkeypatch, lambda: (source / "app.py").write_text("user edit\n", encoding="utf-8")
+    )
+    FakeClient.replies = _edits()
+    _verify(monkeypatch)
+    result = _invoke(command, source)
+    assert result.exit_code == 1
+    assert "Could not apply changes" in result.output
+    assert not (source / "new.txt").exists()
+
+
+def test_output_is_printed_without_emoji_replacement(source: Path) -> None:
+    folder = source.rename(source.with_name("job:a:x"))
+    (folder / "app.py").write_text("'x:a:y'\n", encoding="utf-8")
+    FakeClient.replies = _edits()
+    output = _invoke("run", folder).output
+    assert f"git -C {folder} apply" in output
+    assert "-'x:a:y'" in output

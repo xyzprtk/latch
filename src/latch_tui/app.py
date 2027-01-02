@@ -37,7 +37,6 @@ from latch.interactive import (
     run_turn,
     save_confirmed_directory,
 )
-from latch.models.base import UsageLimitError
 from latch.permissions.policy import PermissionRule, PromptAnswer
 from latch.sandbox.workspace import SessionPaths, create_session_workspace
 from latch.telemetry.tracing import export_trace_in_background
@@ -410,8 +409,6 @@ class LatchApp(App[None]):
             )
             self._show_outcome(outcome)
             export_trace_in_background(store.events())
-        except UsageLimitError:
-            pass
         except Exception as exc:
             self._transcript.note(f"{type(exc).__name__}: {exc}", error=True)
         finally:

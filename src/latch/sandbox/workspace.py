@@ -162,15 +162,43 @@ def _file_patch(relative: str, before: Path | None, after: Path | None) -> Itera
         yield line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
 
 
+def _read_manifest(paths: SessionPaths) -> dict[str, str]:
+    manifest: dict[str, str] = json.loads(paths.manifest.read_text(encoding="utf-8"))
+    return manifest
+
+
+def _hash_or_none(path: Path | None) -> str | None:
+    return _sha256(path) if path is not None and path.is_file() else None
+
+
+def accept_applied_changes(paths: SessionPaths, original_dir: Path) -> None:
+    """Treat changes the user already applied by hand as part of the starting point."""
+    manifest = _read_manifest(paths)
+    original = _iter_files(Path(original_dir))
+    workspace = _iter_files(paths.workspace)
+    for relative in set(manifest) | set(workspace):
+        current = _hash_or_none(workspace.get(relative))
+        if current != _hash_or_none(original.get(relative)):
+            continue
+        if current is None:
+            manifest.pop(relative, None)
+        else:
+            manifest[relative] = current
+    paths.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+
+
 def diff_workspace(paths: SessionPaths, original_dir: Path) -> tuple[str, list[str]]:
+    """Save a patch of the files the session changed. Files only the user changed stay out."""
+    manifest = _read_manifest(paths)
     original = _iter_files(Path(original_dir))
     workspace = _iter_files(paths.workspace)
     chunks: list[str] = []
     changed: list[str] = []
-    for relative in sorted(set(original) | set(workspace)):
+    for relative in sorted(set(manifest) | set(workspace)):
         before = original.get(relative)
         after = workspace.get(relative)
-        if before is not None and after is not None and _sha256(before) == _sha256(after):
+        after_hash = _hash_or_none(after)
+        if after_hash in (manifest.get(relative), _hash_or_none(before)):
             continue
         changed.append(relative)
         chunks.extend(_file_patch(relative, before, after))
@@ -179,17 +207,14 @@ def diff_workspace(paths: SessionPaths, original_dir: Path) -> tuple[str, list[s
     return patch, changed
 
 
-def edited_since_start(
-    paths: SessionPaths, original_dir: Path, changed: list[str]
-) -> list[str]:
-    """Return the changed files that the user also edited after the session copy was made."""
-    manifest: dict[str, str] = json.loads(paths.manifest.read_text(encoding="utf-8"))
-    edited = []
-    for relative in changed:
-        path = Path(original_dir) / relative
-        if manifest.get(relative) != (_sha256(path) if path.is_file() else None):
-            edited.append(relative)
-    return edited
+def edited_by_user(paths: SessionPaths, original_dir: Path, changed: list[str]) -> list[str]:
+    """Return the files in the patch that the user also edited during the session."""
+    manifest = _read_manifest(paths)
+    return [
+        relative
+        for relative in changed
+        if manifest.get(relative) != _hash_or_none(Path(original_dir) / relative)
+    ]
 
 
 def apply_workspace(paths: SessionPaths, original_dir: Path) -> list[str]:

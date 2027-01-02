@@ -47,15 +47,14 @@ def test_completed_runs_need_a_matching_pass(
     assert reason in decision.reason
 
 
-def test_only_one_place_calls_the_writer() -> None:
-    calls = [
+def test_only_one_place_uses_the_writer() -> None:
+    uses = [
         path.relative_to(SRC).as_posix()
         for path in SRC.rglob("*.py")
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Call)
-        and getattr(node.func, "id", getattr(node.func, "attr", "")) == "apply_workspace"
+        if getattr(node, "id", getattr(node, "attr", "")) == "apply_workspace"
     ]
-    assert calls == ["latch/cli.py"]
+    assert uses == ["latch/cli.py"]
 
 
 @pytest.mark.parametrize("folder", [".", "packages/my shop"])
@@ -72,3 +71,24 @@ def test_apply_command_works_from_a_repository_and_its_subfolders(
     )
     subprocess.run(shlex.split(apply_command(source, patch)), check=True)
     assert (source / "__init__.py").read_bytes() == b""
+
+
+def test_apply_command_works_in_a_linked_worktree(tmp_path: Path) -> None:
+    (tmp_path / "tree" / "pkg").mkdir(parents=True)
+    (tmp_path / "tree" / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    assert "--directory=pkg" in apply_command(tmp_path / "tree" / "pkg", tmp_path / "p.diff")
+
+
+def test_apply_command_ignores_git_whitespace_settings(tmp_path: Path) -> None:
+    source = tmp_path / "repo"
+    source.mkdir()
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "-C", str(source), "config", "apply.whitespace", "fix"], check=True)
+    patch = tmp_path / "patch.diff"
+    patch.write_text(
+        "diff --git a/a.py b/a.py\nnew file mode 100644\n"
+        "--- /dev/null\n+++ b/a.py\n@@ -0,0 +1 @@\n+x = 1  \n",
+        encoding="utf-8",
+    )
+    subprocess.run(shlex.split(apply_command(source, patch)), check=True)
+    assert (source / "a.py").read_text(encoding="utf-8") == "x = 1  \n"
