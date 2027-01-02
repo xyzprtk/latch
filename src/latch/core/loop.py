@@ -96,6 +96,7 @@ class RunResult:
     duration_ms: int
     cost_incomplete: bool = False
     provider_wait_s: float = 0.0
+    usage_limit: str | None = None
 
 
 @dataclass
@@ -332,6 +333,7 @@ async def run_loop(
     doom_loop_enabled: bool = True,
     new_user_message: bool = False,
     fresh_budget: bool = False,
+    raise_usage_limit: bool = True,
 ) -> RunResult:
     snapshot = dict(config_snapshot or {})
     policy = permissions or PermissionPolicy.headless()
@@ -1043,7 +1045,8 @@ async def run_loop(
         duration_ms=duration_ms,
         cost_incomplete=cost_incomplete,
         provider_wait_s=provider_wait_s,
+        usage_limit=str(pending_error) if pending_error is not None else None,
     )
-    if pending_error is not None:
+    if pending_error is not None and raise_usage_limit:
         raise pending_error
     return run_result

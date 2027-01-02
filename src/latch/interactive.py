@@ -2,10 +2,11 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from latch.apply import ApplyDecision, Verification, decide_apply
 from latch.config import Settings
 from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
@@ -17,7 +18,7 @@ from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import PermissionPolicy, PermissionPrompt, PermissionRule
 from latch.permissions.store import append_rule
 from latch.sandbox.base import Sandbox, SandboxError
-from latch.sandbox.workspace import SessionPaths, diff_workspace
+from latch.sandbox.workspace import SessionPaths, accept_applied_changes, diff_workspace
 from latch.tools.files import EditFileTool, ReadFileTool, WriteFileTool
 from latch.tools.registry import ToolRegistry
 from latch.tools.search import GrepTool, ListFilesTool
@@ -42,6 +43,13 @@ class TaskOutcome:
     paths: SessionPaths
     patch: str
     changed: list[str]
+    by_hand: list[str] = field(default_factory=list)
+    verification: Verification | None = None
+
+    def apply_decision(self) -> ApplyDecision:
+        return decide_apply(
+            self.result.stop_reason, self.changed, self.patch, self.verification, self.by_hand
+        )
 
 
 def default_registry() -> ToolRegistry:
@@ -135,6 +143,7 @@ async def run_turn(
     snapshot["source_dir"] = str(source_dir)
     snapshot["chat"] = True
     try:
+        await asyncio.to_thread(accept_applied_changes, paths, source_dir)
         await _start_sandbox(sandbox)
         result = await run_loop(
             log=store,
@@ -159,6 +168,7 @@ async def run_turn(
             resume=resume,
             new_user_message=resume,
             fresh_budget=True,
+            raise_usage_limit=False,
             context_config=ContextConfig(
                 window_tokens=settings.context_window_tokens,
                 clear_enabled=settings.clearing_enabled,
@@ -169,5 +179,5 @@ async def run_turn(
     finally:
         await client.aclose()
         await sandbox.close()
-    patch, changed = await asyncio.to_thread(diff_workspace, paths, source_dir)
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+    patch, changed, by_hand = await asyncio.to_thread(diff_workspace, paths, source_dir)
+    return TaskOutcome(result, paths, patch, changed, by_hand)

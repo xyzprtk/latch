@@ -17,6 +17,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Footer, Static, TextArea
 from textual.worker import Worker
 
+from latch.apply import describe_blocked
 from latch.config import ConfigError, Settings
 from latch.core.events import (
     ContextEditedEvent,
@@ -28,6 +29,7 @@ from latch.core.events import (
 )
 from latch.core.session import SessionStore, TEvent
 from latch.interactive import (
+    TaskOutcome,
     TurnClient,
     TurnSandbox,
     confirmed_directories,
@@ -35,7 +37,6 @@ from latch.interactive import (
     run_turn,
     save_confirmed_directory,
 )
-from latch.models.base import UsageLimitError
 from latch.permissions.policy import PermissionRule, PromptAnswer
 from latch.sandbox.workspace import SessionPaths, create_session_workspace
 from latch.telemetry.tracing import export_trace_in_background
@@ -361,22 +362,44 @@ class LatchApp(App[None]):
             )
         return self._store, self._paths
 
+    def _show_outcome(self, outcome: TaskOutcome) -> None:
+        lines = [f"Stop: {outcome.result.stop_reason}"]
+        if outcome.changed:
+            lines.append(f"Changed files: {', '.join(outcome.changed)}")
+            lines.append(
+                describe_blocked(
+                    outcome.apply_decision(),
+                    self._source,
+                    outcome.paths,
+                    outcome.patch,
+                    outcome.by_hand,
+                )
+            )
+        else:
+            lines.append("No file changes.")
+        self._transcript.note("\n".join(lines))
+
     async def _run_turn(self, message: str) -> None:
         try:
             client = self._make_client(self._settings)
         except ConfigError as exc:
             self._transcript.note(str(exc), error=True)
             return
-        if not await self._confirm_folder():
+        confirmed = False
+        try:
+            confirmed = await self._confirm_folder()
+        finally:
+            if not confirmed:
+                await client.aclose()
+        if not confirmed:
             self._transcript.note("Nothing was sent. Your message is kept.")
-            await client.aclose()
             return
         self._message_box.clear()
         self._transcript.show_pending_user(message)
         self._status.start_turn()
         try:
             store, paths = await self._open_session()
-            await run_turn(
+            outcome = await run_turn(
                 message=message,
                 store=store,
                 paths=paths,
@@ -388,9 +411,8 @@ class LatchApp(App[None]):
                 resume=bool(store.events()),
                 on_text=self._on_reply_text,
             )
+            self._show_outcome(outcome)
             export_trace_in_background(store.events())
-        except UsageLimitError:
-            pass
         except Exception as exc:
             self._transcript.note(f"{type(exc).__name__}: {exc}", error=True)
         finally:

@@ -9,6 +9,7 @@ from typing import Annotated, cast
 import typer
 from rich.console import Console
 
+from latch.apply import describe_blocked
 from latch.config import (
     DEFAULT_BASE_URL,
     DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -41,7 +42,7 @@ from latch.interactive import (
     run_turn,
     save_confirmed_directory,
 )
-from latch.models.base import ModelError, UsageLimitError
+from latch.models.base import ModelError
 from latch.models.openai_chat import OpenAIChatClient
 from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import (
@@ -58,6 +59,7 @@ from latch.sandbox.container import ContainerSandbox
 from latch.sandbox.workspace import (
     SessionPaths,
     WorkspaceError,
+    accept_applied_changes,
     apply_workspace,
     create_session_workspace,
     diff_workspace,
@@ -211,15 +213,46 @@ def _make_client(settings: Settings) -> OpenAIChatClient:
 app.add_typer(eval_app, name="eval")
 
 
-def _display_outcome(console: Console, outcome: TaskOutcome) -> None:
+def _print_blocked(console: Console, outcome: TaskOutcome, source: Path) -> None:
+    console.print(
+        describe_blocked(
+            outcome.apply_decision(), source, outcome.paths, outcome.patch, outcome.by_hand
+        ),
+        markup=False,
+        highlight=False,
+        soft_wrap=True,
+    )
+
+
+def _exit_on_usage_limit(outcome: TaskOutcome) -> None:
+    if outcome.result.usage_limit is not None:
+        typer.echo(f"OpenCode Go usage limit reached: {outcome.result.usage_limit}", err=True)
+        raise typer.Exit(code=1)
+
+
+def _apply_if_allowed(console: Console, outcome: TaskOutcome, source: Path) -> bool:
+    if not outcome.apply_decision().allowed:
+        return False
+    try:
+        applied = apply_workspace(outcome.paths, source)
+    except WorkspaceError as exc:
+        typer.echo(f"Could not apply changes: {exc}", err=True)
+        return False
+    console.print(f"Applied {len(applied)} changed paths to {source}")
+    return True
+
+
+def _display_outcome(console: Console, outcome: TaskOutcome, source: Path | None) -> None:
     result = outcome.result
     console.print(
         f"\nSession: {result.session_id}\nDatabase: {result.database_path}",
         soft_wrap=True,
     )
     console.print(f"Workspace: {outcome.paths.workspace}", soft_wrap=True)
-    console.print(f"Patch: {outcome.paths.patch}", soft_wrap=True)
-    if outcome.changed:
+    if source is None:
+        console.print("The original folder is missing, so changes cannot be listed.")
+    elif outcome.changed:
+        console.print(f"Patch: {outcome.paths.patch}", soft_wrap=True)
         console.print(f"Changed files: {', '.join(outcome.changed)}", soft_wrap=True)
         if len(outcome.patch) <= 12000:
             console.print(outcome.patch, markup=False, soft_wrap=True)
@@ -238,6 +271,8 @@ def _display_outcome(console: Console, outcome: TaskOutcome) -> None:
         f"Cost: ${result.cost_usd:.6f}",
         soft_wrap=True,
     )
+    if source is not None and outcome.changed and not outcome.apply_decision().allowed:
+        _print_blocked(console, outcome, source)
 
 
 async def _run_task(
@@ -301,14 +336,15 @@ async def _run_task(
                 compact_enabled=settings.compaction_enabled,
             ),
             doom_loop_enabled=settings.doom_loop_enabled,
+            raise_usage_limit=False,
         )
     finally:
         await client.aclose()
         await sandbox.close()
     if streamed:
         console.print()
-    patch, changed = diff_workspace(paths, source_dir)
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+    patch, changed, by_hand = diff_workspace(paths, source_dir)
+    return TaskOutcome(result, paths, patch, changed, by_hand)
 
 
 @app.command()
@@ -324,7 +360,11 @@ def run(
     ] = None,
     apply_changes: Annotated[
         bool,
-        typer.Option("--apply", help="Apply the session's changes back to the path."),
+        typer.Option(
+            "--apply",
+            help="Apply changes to the path once they are verified. "
+            "Verification is not available yet, so they stay in a patch.",
+        ),
     ] = False,
     model: Annotated[str | None, typer.Option("--model", "-m", help="Model id.")] = None,
     image: Annotated[
@@ -400,7 +440,7 @@ def run(
     except typer.Abort as exc:
         typer.echo(f"Cancelled: {source} was not confirmed for sending.", err=True)
         raise typer.Exit(code=1) from exc
-    console = Console(stderr=False)
+    console = Console(stderr=False, emoji=False)
     try:
         outcome = asyncio.run(
             _run_task(
@@ -415,27 +455,20 @@ def run(
     except KeyboardInterrupt as exc:
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130) from exc
-    except UsageLimitError as exc:
-        typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
     except (WorkspaceError, SandboxError, ModelError) as exc:
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
     _export_session_trace(state, outcome.result.session_id)
-    _display_outcome(console, outcome)
+    _display_outcome(console, outcome, source)
     if outcome.result.stop_reason == "cancelled":
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130)
-    if apply_changes:
-        try:
-            applied = apply_workspace(outcome.paths, source)
-        except WorkspaceError as exc:
-            typer.echo(f"Could not apply changes: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
-        console.print(f"Applied {len(applied)} changed paths to {source}")
+    _exit_on_usage_limit(outcome)
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
+        raise typer.Exit(code=1)
+    if apply_changes and outcome.changed and not _apply_if_allowed(console, outcome, source):
         raise typer.Exit(code=1)
 
 
@@ -463,6 +496,9 @@ async def _resume_task(
         if isinstance(raw_temperature, (int, float))
         else None
     )
+    source_raw = config.get("source_dir")
+    if isinstance(source_raw, str) and Path(source_raw).is_dir():
+        accept_applied_changes(paths, Path(source_raw))
     raw_effort = config.get("reasoning_effort")
     reasoning_effort = raw_effort if isinstance(raw_effort, str) and raw_effort else None
     sandbox = ContainerSandbox(
@@ -515,18 +551,18 @@ async def _resume_task(
                 compact_enabled=bool(config.get("compaction_enabled", True)),
             ),
             doom_loop_enabled=bool(config.get("doom_loop_enabled", True)),
+            raise_usage_limit=False,
         )
     finally:
         await client.aclose()
         await sandbox.close()
     if streamed:
         console.print()
-    source_raw = config.get("source_dir")
     if isinstance(source_raw, str) and Path(source_raw).is_dir():
-        patch, changed = diff_workspace(paths, Path(source_raw))
+        patch, changed, by_hand = diff_workspace(paths, Path(source_raw))
     else:
-        patch, changed = "", []
-    return TaskOutcome(result=result, paths=paths, patch=patch, changed=changed)
+        patch, changed, by_hand = "", [], []
+    return TaskOutcome(result, paths, patch, changed, by_hand)
 
 
 @app.command()
@@ -538,7 +574,11 @@ def resume(
     ] = None,
     apply_changes: Annotated[
         bool,
-        typer.Option("--apply", help="Apply the session's changes back to the source."),
+        typer.Option(
+            "--apply",
+            help="Apply changes to the source once they are verified. "
+            "Verification is not available yet, so they stay in a patch.",
+        ),
     ] = False,
 ) -> None:
     state = (state_dir or default_state_dir()).resolve()
@@ -576,34 +616,30 @@ def resume(
     except ConfigError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-    console = Console(stderr=False)
+    console = Console(stderr=False, emoji=False)
     try:
         outcome = asyncio.run(_resume_task(store, started, state, api_key, console))
     except KeyboardInterrupt as exc:
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130) from exc
-    except UsageLimitError as exc:
-        typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
-        raise typer.Exit(code=1) from exc
     except (WorkspaceError, SandboxError, ModelError) as exc:
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     _export_session_trace(state, session_id)
-    _display_outcome(console, outcome)
-    if apply_changes:
-        source_raw = started.config.get("source_dir")
-        if not isinstance(source_raw, str):
-            typer.echo("Session has no recorded source directory to apply to.", err=True)
-            raise typer.Exit(code=1)
-        try:
-            applied = apply_workspace(outcome.paths, Path(source_raw))
-        except WorkspaceError as exc:
-            typer.echo(f"Could not apply changes: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
-        console.print(f"Applied {len(applied)} changed paths to {source_raw}")
+    source = Path(source_raw) if isinstance(source_raw, str) else None
+    if source is not None and not source.is_dir():
+        source = None
+    _display_outcome(console, outcome, source)
+    _exit_on_usage_limit(outcome)
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
         raise typer.Exit(code=1)
+    if apply_changes:
+        if source is None:
+            typer.echo("The session's original folder is missing or was not recorded.", err=True)
+            raise typer.Exit(code=1)
+        if outcome.changed and not _apply_if_allowed(console, outcome, source):
+            raise typer.Exit(code=1)
 
 
 @app.command()
@@ -810,7 +846,7 @@ def chat(
         if not message or message in ("/quit", "/exit", "quit", "exit"):
             return
 
-    console = Console(stderr=False)
+    console = Console(stderr=False, emoji=False)
     policy = _chat_policy(state, console)
     session_id = uuid.uuid4().hex
     paths = create_session_workspace(source, state, session_id)
@@ -843,9 +879,6 @@ def chat(
             if not message or message in ("/quit", "/exit", "quit", "exit"):
                 break
             continue
-        except UsageLimitError as exc:
-            typer.echo(f"OpenCode Go usage limit reached: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
         except (WorkspaceError, SandboxError, ModelError) as exc:
             typer.echo(f"Latch error: {exc}", err=True)
             raise typer.Exit(code=1) from exc
@@ -866,23 +899,22 @@ def chat(
                     markup=False,
                     soft_wrap=True,
                 )
-            try:
-                answer = input(f"Apply these changes to {source}? [y/N] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                answer = ""
-            if answer in ("y", "yes"):
-                try:
-                    applied = apply_workspace(paths, source)
-                except WorkspaceError as exc:
-                    console.print(f"Could not apply changes: {exc}")
-                else:
-                    console.print(f"Applied {len(applied)} changed paths to {source}")
+            if not outcome.apply_decision().allowed:
+                _print_blocked(console, outcome, source)
             else:
-                console.print(
-                    f"Changes kept in session copy. Patch: {paths.patch}"
-                )
+                try:
+                    answer = input(f"Apply these changes to {source}? [y/N] ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    answer = ""
+                if answer in ("y", "yes"):
+                    _apply_if_allowed(console, outcome, source)
+                else:
+                    console.print(
+                        f"Changes kept in session copy. Patch: {paths.patch}"
+                    )
         else:
             console.print("No file changes.")
+        _exit_on_usage_limit(outcome)
         try:
             message = input("latch> ").strip()
         except (EOFError, KeyboardInterrupt):
