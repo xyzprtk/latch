@@ -30,6 +30,7 @@ from latch.models.base import (
 )
 from latch.models.retry import parse_retry_after
 from latch.models.sse import iter_sse_events
+from latch.secrets import HIDDEN
 
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 DEFAULT_USAGE_URL = "https://opencode.ai/inference/go/v1/usage"
@@ -237,15 +238,19 @@ class OpenAIChatClient:
             raise RetryableModelError("Provider stream ended without a finish reason")
         yield Finished(finish_reason=finish_reason)
 
+    def _hide_key(self, text: str) -> str:
+        return text.replace(self._api_key, HIDDEN) if self._api_key else text
+
     def _stream_error(self, error: object) -> Exception:
         message = str(error.get("message") or error) if isinstance(error, dict) else str(error)
+        message = self._hide_key(message)
         if _looks_like_usage_limit(message):
             return UsageLimitError(f"Provider usage limit: {message}")
         return RetryableModelError(f"Provider stream error: {message}")
 
     async def _raise_for_response(self, response: httpx.Response) -> None:
         status = response.status_code
-        message = _extract_error(response.text)
+        message = self._hide_key(_extract_error(response.text))
         if status == 400 and _looks_like_context_length(message):
             raise ContextLengthError(f"Provider context limit: {message}")
         if status == 429:

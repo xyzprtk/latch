@@ -6,6 +6,7 @@ import re
 from pydantic import BaseModel, Field
 
 from latch.sandbox.base import SandboxFileError, SandboxPathError
+from latch.secrets import HIDDEN
 from latch.tools.base import ToolContext, ToolResult
 
 MAX_READ_LINES = 200
@@ -82,6 +83,16 @@ def _binary_error(path: str, data: bytes) -> ToolResult:
 
 def _error_from_path(path: str, exc: Exception) -> ToolResult:
     return ToolResult(content=f"{path!r}: {exc}", is_error=True)
+
+
+def _hidden_error(path: str) -> ToolResult:
+    return ToolResult(
+        content=(
+            f"{path!r} was not changed: the text contains {HIDDEN}, which stands for a secret. "
+            "Writing it would replace the real value. Use edit_file on the lines around it."
+        ),
+        is_error=True,
+    )
 
 
 class ReadFileInput(BaseModel):
@@ -163,6 +174,8 @@ class WriteFileTool:
         if not isinstance(args, WriteFileInput):
             raise TypeError("WriteFileTool requires WriteFileInput")
         path = _normalize_path(args.path)
+        if HIDDEN in args.content:
+            return _hidden_error(path)
         try:
             existing: bytes | None = await ctx.sandbox.read_file(path)
         except SandboxFileError:
@@ -205,6 +218,8 @@ class EditFileTool:
         if not isinstance(args, EditFileInput):
             raise TypeError("EditFileTool requires EditFileInput")
         path = _normalize_path(args.path)
+        if HIDDEN in args.old_text or HIDDEN in args.new_text:
+            return _hidden_error(path)
         recorded = ctx.state.read_hashes.get(path)
         if recorded is None:
             return ToolResult(

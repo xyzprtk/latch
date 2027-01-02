@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import uuid
 from datetime import UTC, datetime
@@ -26,9 +27,24 @@ from latch.core.messages import (
 )
 from latch.core.migrations import apply_migrations
 from latch.core.sqlite_connection import connect_sqlite
+from latch.secrets import Redactor
 
 EVENT_ADAPTER: TypeAdapter[Event] = TypeAdapter(Event)
 TEvent = TypeVar("TEvent", bound=EventBase)
+TEXT_FIELDS = frozenset(
+    {
+        "text",
+        "reasoning_text",
+        "raw_arguments",
+        "arguments",
+        "result",
+        "rule",
+        "description",
+        "summary",
+        "summary_message",
+        "message",
+    }
+)
 INTERRUPTED_RESULT = "Interrupted: the process stopped before this tool returned."
 
 
@@ -40,12 +56,25 @@ SessionLogError = SessionStoreError
 
 
 class SessionStore:
-    def __init__(self, db_path: Path, session_id: str | None = None) -> None:
+    def __init__(
+        self,
+        db_path: Path,
+        session_id: str | None = None,
+        redactor: Redactor | None = None,
+    ) -> None:
+        self._redactor = redactor
         self.db_path = Path(db_path)
         apply_migrations(self.db_path)
         self.session_id = session_id or uuid.uuid4().hex
         existing = self.events()
         self._next_seq = existing[-1].seq + 1 if existing else 1
+
+    def hide(self, text: str) -> str:
+        """Hide known secrets in text that goes to the model or to the user."""
+        return text if self._redactor is None else self._redactor(text)
+
+    def hide_event(self, event: TEvent) -> TEvent:
+        return event if self._redactor is None else hide_in_event(event, self._redactor)
 
     def emit(self, event_cls: type[TEvent], **fields: Any) -> TEvent:
         conn = connect_sqlite(self.db_path)
@@ -63,6 +92,7 @@ class SessionStore:
                 timestamp=datetime.now(UTC),
                 **fields,
             )
+            event = self.hide_event(event)
             payload = event.model_dump_json()
             event_type = str(event.model_dump(mode="json")["event_type"])
             try:
@@ -91,6 +121,70 @@ class SessionStore:
 
     def events(self) -> list[Event]:
         return read_events(self.db_path, self.session_id)
+
+
+def hide_in_event[TEvent: EventBase](event: TEvent, redactor: Redactor) -> TEvent:
+    """Return the event without known secrets. Names, ids and numbers stay as they are."""
+    update = {
+        name: redactor.hide_in(getattr(event, name))
+        for name in TEXT_FIELDS & type(event).model_fields.keys()
+    }
+    if isinstance(event, ModelResponseEvent):
+        update["tool_calls"] = [
+            call.model_copy(
+                update={
+                    "arguments": redactor.hide_in(call.arguments),
+                    "raw_arguments": redactor.hide_in(call.raw_arguments),
+                }
+            )
+            for call in event.tool_calls
+        ]
+    return event.model_copy(update=update)
+
+
+def session_starts(db_path: Path) -> dict[str, tuple[dict[str, Any], datetime | None]]:
+    """Map each logged session to its first settings and its last event time, if they are clear."""
+    if not db_path.exists():
+        return {}
+    conn = connect_sqlite(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT last.session_id, last.timestamp, first.payload FROM events AS last "
+            "JOIN (SELECT session_id, MAX(seq) AS seq FROM events GROUP BY session_id) "
+            "USING (session_id, seq) "
+            "LEFT JOIN events AS first ON first.session_id = last.session_id AND first.seq = 1"
+        ).fetchall()
+    finally:
+        conn.close()
+    starts: dict[str, tuple[dict[str, Any], datetime | None]] = {}
+    for session_id, timestamp, payload in rows:
+        try:
+            config = json.loads(payload)["config"]
+        except (ValueError, TypeError, KeyError):
+            config = None
+        try:
+            used = datetime.fromisoformat(timestamp)
+        except (ValueError, TypeError):
+            used = None
+        starts[session_id] = (
+            config if isinstance(config, dict) else {},
+            used if used is not None and used.tzinfo is not None else None,
+        )
+    return starts
+
+
+def delete_events(db_path: Path, session_id: str) -> None:
+    """Delete a session's events and overwrite them on disk."""
+    if not db_path.exists():
+        return
+    conn = connect_sqlite(db_path)
+    try:
+        conn.execute("PRAGMA secure_delete = ON")
+        with conn:
+            conn.execute("DELETE FROM events WHERE session_id = ?", (session_id,))
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    finally:
+        conn.close()
 
 
 def read_events(db_path: Path, session_id: str) -> list[Event]:
