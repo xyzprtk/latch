@@ -264,9 +264,27 @@ SCENARIOS = {
     "provider_stays_busy": Scenario([RetryableModelError("busy")]),
     "other_model_error": Scenario([ModelError("odd")]),
     "usage_limit": Scenario([_calls("ok"), UsageLimitError("limit")]),
-    "usage_limit_returned": Scenario([UsageLimitError("limit")], {"raise_usage_limit": False}),
+    "usage_limit_returned": Scenario(
+        [UsageLimitError(f"limit for {SECRET}")], {"raise_usage_limit": False}
+    ),
     "clear_old_results": Scenario([*MEDIUM, DONE], context=replace(SMALL, compact_enabled=False)),
     "compaction": Scenario([*FORCED, ScriptedReply(text="A summary."), DONE], context=SMALL),
+    "compaction_retry": Scenario(
+        [
+            *FORCED,
+            ScriptedReply(
+                fragments=[
+                    TextDelta(text="lost"),
+                    AttemptFailed(kind="busy", message="later", retried=True, delay_s=400),
+                    AttemptStarted(attempt=2),
+                    TextDelta(text="A summary."),
+                    Finished(finish_reason="stop"),
+                ]
+            ),
+            DONE,
+        ],
+        context=SMALL,
+    ),
     "compaction_reply_is_empty": Scenario([*FORCED, ScriptedReply(), DONE], context=SMALL),
     "compaction_is_too_long": Scenario(
         [*FORCED, ScriptedReply(text="long " * 3000), DONE], context=SMALL
@@ -279,6 +297,7 @@ SCENARIOS = {
             ),
         ],
         context=SMALL,
+        limits=replace(LIMITS, max_cost_usd=0.01 + 0.01 + 0.01 + 9.0),
     ),
     "compaction_uses_up_the_time": Scenario(
         [*FORCED, ScriptedReply(text="A summary.")],

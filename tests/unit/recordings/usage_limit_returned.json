@@ -113,7 +113,7 @@
    "schema_version": 1,
    "event_type": "error",
    "kind": "usage_limit",
-   "message": "limit",
+   "message": "limit for [hidden by Latch]",
    "retried": false
   },
   {
@@ -170,6 +170,6 @@
   "duration_ms": 1000,
   "cost_incomplete": false,
   "provider_wait_s": 0.0,
-  "usage_limit": "limit"
+  "usage_limit": "limit for [hidden by Latch]"
  }
 }
