@@ -142,7 +142,9 @@ def test_cli_retries_a_rate_limited_request(
     assert RateLimitedOnceClient.failures == 0
 
 
-def test_cli_tool_edit_and_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_apply_keeps_unverified_changes_in_the_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = tmp_path / "repo"
     source.mkdir()
     (source / "app.py").write_text("old\n", encoding="utf-8")
@@ -163,9 +165,9 @@ def test_cli_tool_edit_and_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
 
     result = _invoke(tmp_path, source, ["--apply"])
-    assert result.exit_code == 0, result.output
-    assert (source / "new.txt").read_text(encoding="utf-8") == "created\n"
-    assert "Applied 1 changed paths" in result.output
+    assert result.exit_code == 1, result.output
+    assert not (source / "new.txt").exists()
+    assert "Not applied: these changes have not been verified." in result.output
 
 
 def test_cli_missing_api_key_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -310,10 +312,10 @@ def test_cli_resume_uses_same_workspace_and_new_container(
         ],
         env={"OPENCODE_API_KEY": "test-key"},
     )
-    assert resumed.exit_code == 0, resumed.output
+    assert resumed.exit_code == 1, resumed.output
     assert "resumed and finished" in resumed.output
-    assert "Applied 1 changed paths" in resumed.output
-    assert (source / "new.txt").read_text(encoding="utf-8") == "created\n"
+    assert "Not applied: these changes have not been verified." in resumed.output
+    assert not (source / "new.txt").exists()
     assert len(FakeContainerSandbox.kwargs_seen) == 2
     assert FakeContainerSandbox.kwargs_seen[0]["workspace"] == workspace
     assert FakeContainerSandbox.kwargs_seen[1]["workspace"] == workspace
@@ -435,7 +437,7 @@ def test_cli_trace_prints_timeline_and_missing_session_fails(
     assert "No session found" in missing.output
 
 
-def test_cli_chat_streams_replies_shows_diff_and_applies_after_confirmation(
+def test_cli_chat_streams_replies_and_shows_diff_without_applying(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "repo"
@@ -468,15 +470,15 @@ def test_cli_chat_streams_replies_shows_diff_and_applies_after_confirmation(
             str(tmp_path / "state"),
         ],
         env={"OPENCODE_API_KEY": "k"},
-        input="y\na\ny\n",
+        input="y\na\n",
     )
     assert result.exit_code == 0, result.output
     assert "chat finished" in result.output
     assert "Permission required for tool write_file" in result.output
     assert "Always-allow pattern:" in result.output
     assert "new.txt" in result.output
-    assert "Applied 1 changed paths" in result.output
-    assert (source / "new.txt").read_text(encoding="utf-8") == "created\n"
+    assert "Not applied: these changes have not been verified." in result.output
+    assert not (source / "new.txt").exists()
     saved = tmp_path / "state" / "permissions.json"
     assert saved.exists()
     assert '"tool": "write_file"' in saved.read_text(encoding="utf-8")
@@ -500,50 +502,6 @@ def test_cli_chat_streams_replies_shows_diff_and_applies_after_confirmation(
     assert "Saved permission rules:" in second.output
     assert "allow:write_file" in second.output
     assert "second chat" in second.output
-
-
-def test_cli_chat_does_not_apply_when_user_declines(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = tmp_path / "repo"
-    source.mkdir()
-    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
-    FakeClient.replies = [
-        ScriptedReply(
-            tool_calls=[
-                tool_call(
-                    "write_file",
-                    {"path": "new.txt", "content": "created\n"},
-                    call_id="c1",
-                )
-            ],
-            finish_reason="tool_calls",
-        ),
-        ScriptedReply(text="finished"),
-    ]
-    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
-    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
-    runner = CliRunner()
-    result = runner.invoke(
-        cli.app,
-        [
-            "chat",
-            "create a file",
-            "--path",
-            str(source),
-            "--state-dir",
-            str(tmp_path / "state"),
-        ],
-        env={"OPENCODE_API_KEY": "k"},
-        input="y\ny\nn\n",
-    )
-    assert result.exit_code == 0, result.output
-    assert "Changes kept in session copy" in result.output
-    assert not (source / "new.txt").exists()
-    state = tmp_path / "state"
-    workspaces = list((state / "sessions").glob("*/workspace/new.txt"))
-    assert len(workspaces) == 1
-    assert workspaces[0].read_text(encoding="utf-8") == "created\n"
 
 
 class QueuedFakeClient:

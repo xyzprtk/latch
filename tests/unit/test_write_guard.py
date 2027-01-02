@@ -1,0 +1,222 @@
+import hashlib
+import sqlite3
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, get_args
+
+import pytest
+from test_cli import FakeClient, FakeContainerSandbox
+from typer.testing import CliRunner, Result
+
+import latch.cli as cli
+import latch.interactive as interactive
+from latch.apply import Verification, patch_digest
+from latch.core.events import StopReason
+from latch.core.loop import run_loop
+from latch.models.scripted import ScriptedReply, tool_call
+
+COMMANDS = ["run", "resume", "chat"]
+STOP_REASONS = get_args(StopReason.__value__)
+
+
+def _hashes(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def _edits() -> list[object]:
+    return [
+        ScriptedReply(
+            tool_calls=[
+                tool_call("write_file", {"path": "new.txt", "content": "new\n"}, call_id="c1"),
+                tool_call("bash", {"command": "echo 2 > app.py; rm old.txt"}, call_id="c2"),
+            ],
+            finish_reason="tool_calls",
+        ),
+        ScriptedReply(text="All tests pass."),
+    ]
+
+
+@pytest.fixture
+def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(cli, "OpenAIChatClient", FakeClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    (folder / "app.py").write_text("1\n", encoding="utf-8")
+    (folder / "old.txt").write_text("old\n", encoding="utf-8")
+    return folder
+
+
+def _invoke(
+    command: str, source: Path, args: list[str] | None = None, *, chat_input: str = "y\ny\ny\ny\n"
+) -> Result:
+    state = source.parent / "state"
+    options = ["--state-dir", str(state), *(args or [])]
+    runner = CliRunner()
+    env = {"OPENCODE_API_KEY": "k"}
+    if command == "run":
+        return runner.invoke(
+            cli.app, ["run", "go", "-C", str(source), "--apply", *options], env=env, input="y\n"
+        )
+    if command == "chat":
+        return runner.invoke(
+            cli.app, ["chat", "go", "-C", str(source), *options], env=env, input=chat_input
+        )
+    replies, FakeClient.replies = FakeClient.replies, [RuntimeError("simulated crash")]
+    runner.invoke(
+        cli.app, ["run", "go", "-C", str(source), *options], env=env, input="y\n"
+    )
+    FakeClient.replies = replies
+    with sqlite3.connect(state / "latch.db") as conn:
+        session_id = conn.execute("SELECT DISTINCT session_id FROM events").fetchone()[0]
+    return runner.invoke(
+        cli.app, ["resume", session_id, "--state-dir", str(state), "--apply"], env=env
+    )
+
+
+def _stop_with(monkeypatch: pytest.MonkeyPatch, stop_reason: str) -> None:
+    async def loop(**kwargs: Any) -> Any:
+        return replace(await run_loop(**kwargs), stop_reason=stop_reason)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cli, "run_loop", loop)
+    monkeypatch.setattr(interactive, "run_loop", loop)
+
+
+def _verify(monkeypatch: pytest.MonkeyPatch, verdict: Any = "passed") -> None:
+    def verified(turn: Callable[..., Any]) -> Callable[..., Any]:
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            outcome = await turn(*args, **kwargs)
+            return replace(
+                outcome, verification=Verification(verdict, patch_digest(outcome.patch))
+            )
+
+        return call
+
+    for name in ("_run_task", "_resume_task", "_chat_turn"):
+        monkeypatch.setattr(cli, name, verified(getattr(cli, name)))
+
+
+@pytest.mark.parametrize("verified", [False, True])
+@pytest.mark.parametrize("stop_reason", [*STOP_REASONS, "something_new"])
+@pytest.mark.parametrize("command", COMMANDS)
+def test_only_completed_and_verified_changes_reach_the_original(
+    source: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    stop_reason: str,
+    verified: bool,
+) -> None:
+    before = _hashes(source)
+    FakeClient.replies = _edits()
+    _stop_with(monkeypatch, stop_reason)
+    if verified:
+        _verify(monkeypatch)
+    result = _invoke(command, source)
+    if stop_reason == "completed" and verified:
+        assert "Applied 3 changed paths" in result.output
+        assert _hashes(source) != before
+        assert (source / "new.txt").read_text(encoding="utf-8") == "new\n"
+        assert (source / "app.py").read_text(encoding="utf-8") == "2\n"
+        assert not (source / "old.txt").exists()
+        return
+    assert _hashes(source) == before
+    assert "Applied" not in result.output
+    patch = next((source.parent / "state").glob("sessions/*/patch.diff"))
+    assert "+++ b/new.txt" in patch.read_text(encoding="utf-8")
+    assert "Not applied:" in result.output
+    assert str(patch) in result.output
+    if command != "chat":
+        assert result.exit_code == (130 if (command, stop_reason) == ("run", "cancelled") else 1)
+
+
+@pytest.mark.parametrize("verdict", ["rejected", "inconclusive"])
+@pytest.mark.parametrize("command", COMMANDS)
+def test_failed_verification_blocks_the_write(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str, verdict: str
+) -> None:
+    before = _hashes(source)
+    FakeClient.replies = _edits()
+    _verify(monkeypatch, verdict)
+    result = _invoke(command, source)
+    assert _hashes(source) == before
+    assert verdict in result.output
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_run_without_changes_writes_nothing(source: Path, command: str) -> None:
+    before = _hashes(source)
+    FakeClient.replies = [ScriptedReply(text="Nothing to do.")]
+    result = _invoke(command, source)
+    assert result.exit_code == 0, result.output
+    assert "No file changes." in result.output
+    assert _hashes(source) == before
+
+
+def test_step_limit_reached_for_real_writes_nothing(source: Path) -> None:
+    before = _hashes(source)
+    FakeClient.replies = _edits()
+    result = _invoke("run", source, ["--max-steps", "1"])
+    assert "Run stopped: max_steps" in result.output
+    assert _hashes(source) == before
+
+
+def test_chat_does_not_offer_to_apply_unverified_changes(source: Path) -> None:
+    FakeClient.replies = _edits()
+    result = _invoke("chat", source)
+    assert "Apply these changes" not in result.output
+
+
+def test_chat_keeps_verified_changes_when_declined(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _hashes(source)
+    FakeClient.replies = _edits()
+    _verify(monkeypatch)
+    result = _invoke("chat", source, chat_input="y\ny\ny\nn\n")
+    assert "Apply these changes" in result.output
+    assert "Changes kept in session copy" in result.output
+    assert _hashes(source) == before
+
+
+def test_resume_with_a_missing_original_says_so(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeClient.replies = _edits()
+
+    async def loop(**kwargs: Any) -> Any:
+        if kwargs.get("resume"):
+            source.rename(source.with_name("moved"))
+        return await run_loop(**kwargs)
+
+    monkeypatch.setattr(cli, "run_loop", loop)
+    result = _invoke("resume", source)
+    assert result.exit_code == 1
+    assert "original folder" in result.output
+    assert not source.exists()
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+@pytest.mark.parametrize("edited", ["app.py", "new.txt", "unrelated.py", None])
+def test_patch_that_would_undo_the_users_edit_is_flagged(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str, edited: str | None
+) -> None:
+    FakeClient.replies = _edits()
+
+    async def loop(**kwargs: Any) -> Any:
+        result = await run_loop(**kwargs)
+        if edited:
+            (source / edited).write_text("user edit\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cli, "run_loop", loop)
+    monkeypatch.setattr(interactive, "run_loop", loop)
+    result = _invoke(command, source)
+    warning = f"Warning: changed in your folder since the session started: {edited}"
+    assert (warning in result.output) == (edited is not None)
+    if edited:
+        assert (source / edited).read_text(encoding="utf-8") == "user edit\n"

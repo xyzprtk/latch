@@ -179,6 +179,19 @@ def diff_workspace(paths: SessionPaths, original_dir: Path) -> tuple[str, list[s
     return patch, changed
 
 
+def edited_since_start(
+    paths: SessionPaths, original_dir: Path, changed: list[str]
+) -> list[str]:
+    """Return the changed files that the user also edited after the session copy was made."""
+    manifest: dict[str, str] = json.loads(paths.manifest.read_text(encoding="utf-8"))
+    edited = []
+    for relative in changed:
+        path = Path(original_dir) / relative
+        if manifest.get(relative) != (_sha256(path) if path.is_file() else None):
+            edited.append(relative)
+    return edited
+
+
 def apply_workspace(paths: SessionPaths, original_dir: Path) -> list[str]:
     original_dir = Path(original_dir)
     if not paths.manifest.exists():

@@ -27,6 +27,8 @@ export OPENCODE_API_KEY=...
 uv run latch run "Fix the failing tests and keep coverage up" --path /path/to/repo
 ```
 
+Latch works on a copy of your folder and does not change the original. Applying changes is switched off for now, even with `--apply`, because Latch cannot yet check the agent's work independently. Each run that changes files saves them as a patch and prints the exact `git apply` command for it. Review the patch before you use it, especially if the run did not finish.
+
 `latch` uses only OpenCode Go. To run a benchmark configuration:
 
 ```sh

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `latch run --apply`, `latch resume --apply` and `latch chat` no longer write to the original folder. Changes stay in a patch until Latch can verify them.
+- The terminal app shows how each turn stopped, which files changed, and how to apply the patch by hand.
+- Saved patches now work with `git apply` for empty files, binary files, and files with no final newline.
+
 ## 1.0.0
 
 - Latch agent harness with file, search, shell, test, and coverage tools.

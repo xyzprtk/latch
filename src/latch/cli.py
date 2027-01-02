@@ -9,6 +9,7 @@ from typing import Annotated, cast
 import typer
 from rich.console import Console
 
+from latch.apply import describe_blocked
 from latch.config import (
     DEFAULT_BASE_URL,
     DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -211,7 +212,28 @@ def _make_client(settings: Settings) -> OpenAIChatClient:
 app.add_typer(eval_app, name="eval")
 
 
-def _display_outcome(console: Console, outcome: TaskOutcome) -> None:
+def _print_blocked(console: Console, outcome: TaskOutcome, source: Path) -> None:
+    console.print(
+        describe_blocked(outcome.apply_decision(), source, outcome.paths, outcome.changed),
+        markup=False,
+        highlight=False,
+        soft_wrap=True,
+    )
+
+
+def _apply_if_allowed(console: Console, outcome: TaskOutcome, source: Path) -> bool:
+    if not outcome.apply_decision().allowed:
+        return False
+    try:
+        applied = apply_workspace(outcome.paths, source)
+    except WorkspaceError as exc:
+        typer.echo(f"Could not apply changes: {exc}", err=True)
+        return False
+    console.print(f"Applied {len(applied)} changed paths to {source}")
+    return True
+
+
+def _display_outcome(console: Console, outcome: TaskOutcome, source: Path | None) -> None:
     result = outcome.result
     console.print(
         f"\nSession: {result.session_id}\nDatabase: {result.database_path}",
@@ -238,6 +260,8 @@ def _display_outcome(console: Console, outcome: TaskOutcome) -> None:
         f"Cost: ${result.cost_usd:.6f}",
         soft_wrap=True,
     )
+    if source is not None and outcome.changed and not outcome.apply_decision().allowed:
+        _print_blocked(console, outcome, source)
 
 
 async def _run_task(
@@ -324,7 +348,11 @@ def run(
     ] = None,
     apply_changes: Annotated[
         bool,
-        typer.Option("--apply", help="Apply the session's changes back to the path."),
+        typer.Option(
+            "--apply",
+            help="Apply changes to the path once they are verified. "
+            "Verification is not available yet, so they stay in a patch.",
+        ),
     ] = False,
     model: Annotated[str | None, typer.Option("--model", "-m", help="Model id.")] = None,
     image: Annotated[
@@ -423,19 +451,14 @@ def run(
         raise typer.Exit(code=1) from exc
 
     _export_session_trace(state, outcome.result.session_id)
-    _display_outcome(console, outcome)
+    _display_outcome(console, outcome, source)
     if outcome.result.stop_reason == "cancelled":
         typer.echo("Run cancelled.", err=True)
         raise typer.Exit(code=130)
-    if apply_changes:
-        try:
-            applied = apply_workspace(outcome.paths, source)
-        except WorkspaceError as exc:
-            typer.echo(f"Could not apply changes: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
-        console.print(f"Applied {len(applied)} changed paths to {source}")
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
+        raise typer.Exit(code=1)
+    if apply_changes and outcome.changed and not _apply_if_allowed(console, outcome, source):
         raise typer.Exit(code=1)
 
 
@@ -538,7 +561,11 @@ def resume(
     ] = None,
     apply_changes: Annotated[
         bool,
-        typer.Option("--apply", help="Apply the session's changes back to the source."),
+        typer.Option(
+            "--apply",
+            help="Apply changes to the source once they are verified. "
+            "Verification is not available yet, so they stay in a patch.",
+        ),
     ] = False,
 ) -> None:
     state = (state_dir or default_state_dir()).resolve()
@@ -589,21 +616,19 @@ def resume(
         typer.echo(f"Latch error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     _export_session_trace(state, session_id)
-    _display_outcome(console, outcome)
-    if apply_changes:
-        source_raw = started.config.get("source_dir")
-        if not isinstance(source_raw, str):
-            typer.echo("Session has no recorded source directory to apply to.", err=True)
-            raise typer.Exit(code=1)
-        try:
-            applied = apply_workspace(outcome.paths, Path(source_raw))
-        except WorkspaceError as exc:
-            typer.echo(f"Could not apply changes: {exc}", err=True)
-            raise typer.Exit(code=1) from exc
-        console.print(f"Applied {len(applied)} changed paths to {source_raw}")
+    source = Path(source_raw) if isinstance(source_raw, str) else None
+    if source is not None and not source.is_dir():
+        source = None
+    _display_outcome(console, outcome, source)
     if outcome.result.stop_reason != "completed":
         typer.echo(f"Run stopped: {outcome.result.stop_reason}", err=True)
         raise typer.Exit(code=1)
+    if apply_changes:
+        if source is None:
+            typer.echo("The session's original folder is missing or was not recorded.", err=True)
+            raise typer.Exit(code=1)
+        if outcome.changed and not _apply_if_allowed(console, outcome, source):
+            raise typer.Exit(code=1)
 
 
 @app.command()
@@ -866,21 +891,19 @@ def chat(
                     markup=False,
                     soft_wrap=True,
                 )
-            try:
-                answer = input(f"Apply these changes to {source}? [y/N] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                answer = ""
-            if answer in ("y", "yes"):
-                try:
-                    applied = apply_workspace(paths, source)
-                except WorkspaceError as exc:
-                    console.print(f"Could not apply changes: {exc}")
-                else:
-                    console.print(f"Applied {len(applied)} changed paths to {source}")
+            if not outcome.apply_decision().allowed:
+                _print_blocked(console, outcome, source)
             else:
-                console.print(
-                    f"Changes kept in session copy. Patch: {paths.patch}"
-                )
+                try:
+                    answer = input(f"Apply these changes to {source}? [y/N] ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    answer = ""
+                if answer in ("y", "yes"):
+                    _apply_if_allowed(console, outcome, source)
+                else:
+                    console.print(
+                        f"Changes kept in session copy. Patch: {paths.patch}"
+                    )
         else:
             console.print("No file changes.")
         try:

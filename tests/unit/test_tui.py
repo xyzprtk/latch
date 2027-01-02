@@ -629,3 +629,109 @@ def test_bare_command_opens_the_app_in_a_terminal(
     assert result.exit_code == 0, result.output
     assert opened[0]["source"] == tmp_path.resolve()
     assert opened[0]["state_dir"] == (tmp_path / "state").resolve()
+
+
+def _original(tmp_path: Path) -> dict[str, str]:
+    return {path.name: path.read_text() for path in (tmp_path / "repo").iterdir()}
+
+
+async def test_finished_turn_shows_changes_as_not_applied(tmp_path: Path) -> None:
+    model = FakeModel([_write_call("new.txt"), ScriptedReply(text="All tests pass.")])
+    app = _app(tmp_path, lambda settings: model)
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        await pilot.press("y")
+        await _until(pilot, lambda: _idle(app) and "Not applied" in _notes(app))
+        assert app._paths is not None
+        notes = _notes(app)
+        assert "Stop: completed" in notes
+        assert "Changed files: new.txt" in notes
+        assert "have not been verified" in notes
+        assert str(app._paths.patch) in notes
+        assert "+++ b/new.txt" in app._paths.patch.read_text(encoding="utf-8")
+    assert _original(tmp_path) == {"app.py": "x = 1\n"}
+
+
+async def test_cancelled_draft_is_shown_as_unfinished(tmp_path: Path) -> None:
+    class WriteThenHang(Hanging):
+        calls = 0
+
+        async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+            self.calls += 1
+            first = FakeModel([_write_call("draft.txt")])
+            stream = first.complete(request) if self.calls == 1 else super().complete(request)
+            async for event in stream:
+                yield event
+
+    FakeSandbox.closed = 0
+    client = WriteThenHang()
+    app = _app(tmp_path, lambda settings: client)
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        await pilot.press("y")
+        await _until(pilot, lambda: bool(app.query(Reply)) and client.calls == 2)
+        await pilot.press("escape")
+        await _until(pilot, lambda: _idle(app) and "Not applied" in _notes(app))
+        assert "Stop: cancelled" in _notes(app)
+        assert "Changed files: draft.txt" in _notes(app)
+        assert "did not finish" in _notes(app)
+    assert FakeSandbox.closed == 1
+    assert _original(tmp_path) == {"app.py": "x = 1\n"}
+
+
+async def test_cancel_at_the_folder_prompt_sends_nothing(tmp_path: Path) -> None:
+    class Client(FakeModel):
+        closed = 0
+
+        async def aclose(self) -> None:
+            self.closed += 1
+
+    model = Client([ScriptedReply(text="still working")])
+    app = _app(tmp_path, lambda settings: model, confirmed=False)
+    async with app.run_test() as pilot:
+        await _send(pilot, "my message")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmFolder))
+        await pilot.press("ctrl+c")
+        await _until(pilot, lambda: _idle(app))
+        assert len(app.screen_stack) == 1
+        assert model.requests == []
+        assert model.closed == 1
+        assert not (tmp_path / "state").exists()
+        assert app.query_one(MessageBox).text == "my message"
+
+        await pilot.press("enter")
+        await _until(pilot, lambda: isinstance(app.screen, ConfirmFolder))
+        await pilot.press("y")
+        await _until(pilot, lambda: _idle(app) and bool(app.query(Reply)))
+        assert len(model.requests) == 1
+
+
+async def test_cancel_while_waiting_to_retry(tmp_path: Path) -> None:
+    class AlwaysBusy:
+        calls = 0
+
+        async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+            del request
+            self.calls += 1
+            raise RetryableModelError("busy", retry_after=30)
+            yield
+
+        async def aclose(self) -> None:
+            return None
+
+    FakeSandbox.closed = 0
+    busy = AlwaysBusy()
+    clients: list[TurnClient] = [busy]
+    app = _app(tmp_path, lambda settings: clients.pop(0))
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, lambda: busy.calls == 1 and "Trying again" in _notes(app))
+        await pilot.press("escape")
+        await _until(pilot, lambda: _idle(app))
+        assert busy.calls == 1
+        assert "Stop: cancelled" in _notes(app)
+        assert FakeSandbox.closed == 1
+        await _assert_next_message_works(pilot, app, clients)
+    assert _original(tmp_path) == {"app.py": "x = 1\n"}

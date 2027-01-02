@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from latch.apply import ApplyDecision, Verification, decide_apply
 from latch.config import Settings
 from latch.context.compaction import ContextConfig
 from latch.context.prompt import SYSTEM_PROMPT
@@ -42,6 +43,12 @@ class TaskOutcome:
     paths: SessionPaths
     patch: str
     changed: list[str]
+    verification: Verification | None = None
+
+    def apply_decision(self) -> ApplyDecision:
+        return decide_apply(
+            self.result.stop_reason, self.changed, self.patch, self.verification
+        )
 
 
 def default_registry() -> ToolRegistry:
