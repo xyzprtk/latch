@@ -1,12 +1,15 @@
+import inspect
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
 Outcome = Literal["allow", "deny", "ask"]
 PromptAnswer = Literal["allow", "deny", "always"]
-PermissionPrompt = Callable[[str, dict[str, Any]], PromptAnswer]
+PermissionPrompt = Callable[
+    [str, dict[str, Any]], PromptAnswer | Awaitable[PromptAnswer]
+]
 RuleAdded = Callable[["PermissionRule"], None]
 
 
@@ -99,13 +102,15 @@ class PermissionPolicy:
                 return PermissionDecision(outcome=rule.outcome, rule=rule.label)
         return PermissionDecision(outcome=self._default, rule="default")
 
-    def authorize(
+    async def authorize(
         self, tool_name: str, arguments: dict[str, Any] | None
     ) -> PermissionDecision:
         decision = self.check(tool_name, arguments)
         if decision.outcome != "ask" or not self.interactive or self.prompt is None:
             return decision
         answer = self.prompt(tool_name, arguments or {})
+        if inspect.isawaitable(answer):
+            answer = await answer
         if answer == "allow":
             return PermissionDecision(outcome="allow", rule="prompt")
         if answer == "always":
