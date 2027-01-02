@@ -27,7 +27,15 @@ export OPENCODE_API_KEY=...
 uv run latch run "Fix the failing tests and keep coverage up" --path /path/to/repo
 ```
 
-Latch works on a copy of your folder and does not change the original. Applying changes is switched off for now, even with `--apply`, because Latch cannot yet check the agent's work independently. When a run changes files, Latch saves them as a patch and prints the exact `git apply` command for it. Review the patch before you use it, especially if the run did not finish. If you edited one of the same files in the meantime, Latch leaves it out of the patch and asks you to merge it by hand. The patch covers file contents only: it leaves out symlinks and changed permissions. If Latch itself crashes, no patch is written, but `latch resume` can continue the session.
+Latch works on a copy of your folder and does not change the original. Applying changes is switched off for now, even with `--apply`, because Latch cannot yet check the agent's work independently. When a run changes files, Latch saves them as a patch and prints the exact `git apply` command for it. Review the patch before you use it, especially if the run did not finish. If you edited the same file in the meantime, Latch combines both edits. Where they overlap, it leaves that file out of the patch and asks you to merge it by hand. Links are also left for you. If Latch itself crashes, no patch is written, but `latch resume` can continue the session.
+
+Latch copies only what the session needs, and lists what it left out:
+
+- **Files that may hold secrets** are never copied, even when Git tracks them. Examples are `.env`, private keys and `credentials.json`. This goes by file name and by private key headers, so a password inside an ordinary source file is still copied.
+- **Files that Git ignores** stay out. If your tests need one, such as a generated `_version.py`, add `--include path/to/_version.py` to `latch run` or `latch chat`. The terminal app does not have this option yet.
+- **Links that lead outside the folder**, and special files such as sockets, stay out.
+
+The state folder (`~/.local/state/latch`, or `--state-dir`) and your project must not be inside each other.
 
 `latch` uses only OpenCode Go. To run a benchmark configuration:
 

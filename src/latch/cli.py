@@ -54,14 +54,15 @@ from latch.permissions.store import (
     PermissionStoreError,
     load_rules,
 )
+from latch.sandbox.admission import WorkspaceError, display_name
 from latch.sandbox.base import SandboxError
 from latch.sandbox.container import ContainerSandbox
 from latch.sandbox.workspace import (
     SessionPaths,
-    WorkspaceError,
     accept_applied_changes,
     apply_workspace,
     create_session_workspace,
+    describe_left_out,
     diff_workspace,
     session_paths,
 )
@@ -213,6 +214,12 @@ def _make_client(settings: Settings) -> OpenAIChatClient:
 app.add_typer(eval_app, name="eval")
 
 
+def _print_left_out(console: Console, paths: SessionPaths) -> None:
+    left_out = describe_left_out(paths)
+    if left_out is not None:
+        console.print(left_out, markup=False, highlight=False, soft_wrap=True)
+
+
 def _print_blocked(console: Console, outcome: TaskOutcome, source: Path) -> None:
     console.print(
         describe_blocked(
@@ -253,7 +260,8 @@ def _display_outcome(console: Console, outcome: TaskOutcome, source: Path | None
         console.print("The original folder is missing, so changes cannot be listed.")
     elif outcome.changed:
         console.print(f"Patch: {outcome.paths.patch}", soft_wrap=True)
-        console.print(f"Changed files: {', '.join(outcome.changed)}", soft_wrap=True)
+        names = ", ".join(display_name(name) for name in outcome.changed)
+        console.print(f"Changed files: {names}", markup=False, soft_wrap=True)
         if len(outcome.patch) <= 12000:
             console.print(outcome.patch, markup=False, soft_wrap=True)
         else:
@@ -283,9 +291,11 @@ async def _run_task(
     source_dir: Path,
     state_dir: Path,
     console: Console,
+    include: list[str],
 ) -> TaskOutcome:
     session_id = uuid.uuid4().hex
-    paths = create_session_workspace(source_dir, state_dir, session_id)
+    paths = create_session_workspace(source_dir, state_dir, session_id, include)
+    _print_left_out(console, paths)
     sandbox = ContainerSandbox(
         workspace=paths.workspace,
         artifacts_dir=paths.artifacts,
@@ -353,6 +363,14 @@ def run(
     path: Annotated[
         Path | None,
         typer.Option("--path", "-C", help="Repository directory to copy into the session."),
+    ] = None,
+    include: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--include",
+            help="Also copy this file or folder when Git ignores it. Repeatable. "
+            "Files that may hold secrets are never copied.",
+        ),
     ] = None,
     state_dir: Annotated[
         Path | None,
@@ -450,6 +468,7 @@ def run(
                 source_dir=source,
                 state_dir=state,
                 console=console,
+                include=include or [],
             )
         )
     except KeyboardInterrupt as exc:
@@ -758,6 +777,14 @@ def chat(
         Path | None,
         typer.Option("--path", "-C", help="Repository directory to copy into the session."),
     ] = None,
+    include: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--include",
+            help="Also copy this file or folder when Git ignores it. Repeatable. "
+            "Files that may hold secrets are never copied.",
+        ),
+    ] = None,
     state_dir: Annotated[
         Path | None,
         typer.Option("--state-dir", help="Where the SQLite database and sessions live."),
@@ -849,7 +876,12 @@ def chat(
     console = Console(stderr=False, emoji=False)
     policy = _chat_policy(state, console)
     session_id = uuid.uuid4().hex
-    paths = create_session_workspace(source, state, session_id)
+    try:
+        paths = create_session_workspace(source, state, session_id, include or [])
+    except WorkspaceError as exc:
+        typer.echo(f"Latch error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    _print_left_out(console, paths)
     store = SessionStore(state / "latch.db", session_id=session_id)
     while message is not None:
         has_events = bool(store.events())

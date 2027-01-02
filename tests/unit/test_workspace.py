@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from latch.sandbox.admission import WorkspaceError
 from latch.sandbox.workspace import (
     SessionPaths,
-    WorkspaceError,
     accept_applied_changes,
     apply_workspace,
     create_session_workspace,
@@ -239,4 +239,4 @@ def test_folder_replaced_by_a_link_is_not_deleted_by_the_patch(tmp_path: Path) -
     (paths.workspace / "pkg" / "a.py").unlink()
     (paths.workspace / "pkg").rmdir()
     (paths.workspace / "pkg").symlink_to("missing")
-    assert diff_workspace(paths, source) == ("", ["pkg/a.py"], ["pkg/a.py"])
+    assert diff_workspace(paths, source) == ("", ["pkg", "pkg/a.py"], ["pkg", "pkg/a.py"])

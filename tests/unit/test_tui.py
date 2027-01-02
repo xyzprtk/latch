@@ -784,3 +784,12 @@ async def test_applied_patch_is_not_called_a_user_edit_later(tmp_path: Path) -> 
             ["git", "-C", str(source), "apply", str(app._paths.patch)], check=True
         )
         assert (source / "new.txt").read_text() == "x\nmore\n"
+
+
+async def test_files_left_out_of_the_session_are_shown(tmp_path: Path) -> None:
+    app = _app(tmp_path, lambda settings: FakeModel([ScriptedReply(text="hello")]))
+    (tmp_path / "repo" / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, lambda: _idle(app))
+        assert ".env (may hold secrets)" in _notes(app)

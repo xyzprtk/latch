@@ -1,5 +1,6 @@
 import hashlib
 import sqlite3
+import subprocess
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -16,7 +17,7 @@ from latch.core.events import StopReason
 from latch.core.loop import run_loop
 from latch.models.base import UsageLimitError
 from latch.models.scripted import ScriptedReply, tool_call
-from latch.sandbox.workspace import WorkspaceError
+from latch.sandbox.admission import WorkspaceError
 
 COMMANDS = ["run", "resume", "chat"]
 STOP_REASONS = get_args(StopReason.__value__)
@@ -337,3 +338,66 @@ def test_resume_accepts_changes_applied_by_hand(source: Path) -> None:
     result = CliRunner().invoke(cli.app, ["resume", session.name, *options], env=env)
     assert "Merge by hand" not in result.output
     assert "Changed files: app.py, old.txt" in result.output
+
+
+@pytest.mark.parametrize("command", COMMANDS)
+def test_secrets_never_reach_the_model_or_the_output(
+    source: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    marker = "SYNTHETIC-SECRET"
+    (source / ".env").write_text(marker, encoding="utf-8")
+    requests: list[str] = []
+
+    class RecordingClient(FakeClient):
+        def complete(self, request):  # type: ignore[no-untyped-def]
+            requests.append(request.model_dump_json())
+            return super().complete(request)
+
+    monkeypatch.setattr(cli, "OpenAIChatClient", RecordingClient)
+    FakeClient.replies = [
+        ScriptedReply(
+            tool_calls=[
+                tool_call("bash", {"command": "cat .env; grep -r SYNTHETIC ."}, call_id="c1"),
+                tool_call("read_file", {"path": ".env"}, call_id="c2"),
+            ],
+            finish_reason="tool_calls",
+        ),
+        ScriptedReply(text="done"),
+    ]
+    result = _invoke(command, source)
+    assert len(requests) >= 2
+    assert not any(marker in request for request in requests)
+    assert marker not in result.output
+    if command != "resume":
+        assert ".env (may hold secrets)" in result.output
+    for path in (source.parent / "state").rglob("*"):
+        if path.is_file():
+            assert marker.encode() not in path.read_bytes(), path
+
+
+@pytest.mark.parametrize("command", ["run", "chat"])
+def test_include_copies_an_ignored_file(source: Path, command: str) -> None:
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    (source / ".gitignore").write_text("_version.py\n", encoding="utf-8")
+    (source / "_version.py").write_text("1\n", encoding="utf-8")
+    FakeClient.replies = [ScriptedReply(text="done")]
+    result = _invoke(command, source, ["--include", "_version.py"])
+    assert result.exit_code == 0, result.output
+    assert "Left out" not in result.output
+    copies = (source.parent / "state").glob("sessions/*/workspace/_version.py")
+    assert len(list(copies)) == 1
+
+
+@pytest.mark.parametrize("command", ["run", "chat"])
+def test_overlapping_state_folder_is_refused_before_any_request(
+    source: Path, command: str
+) -> None:
+    FakeClient.replies = []
+    result = CliRunner().invoke(
+        cli.app,
+        [command, "go", "-C", str(source), "--state-dir", str(source / "state")],
+        env={"OPENCODE_API_KEY": "k"},
+        input="y\n",
+    )
+    assert result.exit_code == 1
+    assert "must not be inside each other" in result.output

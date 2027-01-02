@@ -1,4 +1,5 @@
 import hashlib
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -69,7 +70,7 @@ def hash_workspace(workspace: Path) -> str:
             continue
         if path.is_symlink() or not path.is_file():
             continue
-        digest.update(relative.as_posix().encode("utf-8"))
+        digest.update(os.fsencode(relative))
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")
