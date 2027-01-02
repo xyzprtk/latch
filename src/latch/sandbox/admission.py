@@ -29,6 +29,7 @@ SECRET_FILES = (
     "*.env",
     "*.env.*",
     ".netrc",
+    ".terraformrc",
     ".npmrc",
     ".yarnrc.yml",
     ".pypirc",
@@ -73,9 +74,11 @@ PRIVATE_KEY = re.compile(
 SECRET = "may hold secrets"
 IGNORED = "ignored by Git"
 UNREADABLE = "cannot be read"
+NESTED = "separate repository"
 
 GIT_ENVIRONMENT = ("PATH", "HOME", "XDG_CONFIG_HOME", "TMPDIR")
 GIT_TIMEOUT_S = 120.0
+PROBE = "latch-file-that-does-not-exist"
 
 
 class WorkspaceError(RuntimeError):
@@ -179,20 +182,40 @@ def _git_list(source: Path, *arguments: str) -> list[str]:
 def _list_files(source: Path, *repository: str) -> tuple[list[str], list[str]]:
     command = (*repository, "ls-files", "-z", "--exclude-standard")
     listed = _git_list(source, *command, "--cached", "--others")
-    return listed, _git_list(source, *command, "--others", "--ignored", "--directory")
+    ignored = (*command, "--others", "--ignored")
+    try:
+        return listed, _git_list(source, *ignored, "--directory")
+    except WorkspaceError:
+        # Git cannot shorten the list to folders inside some ignored folders.
+        return listed, _git_list(source, *ignored)
 
 
-def _ignored_by_parent(source: Path) -> bool:
-    if os.path.lexists(source / ".git"):
-        return False
-    return run_git(["check-ignore", "-q", "--", source.name], source.parent).returncode == 0
+def _find_repository(source: Path) -> Path | None:
+    for folder in (source, *source.parents):
+        entry = folder / ".git"
+        if os.path.lexists(entry) and not (entry.is_dir() and not any(entry.iterdir())):
+            return entry
+    return None
 
 
 def _candidates(source: Path) -> tuple[list[str], list[str]]:
     """Return the files to consider and the paths that Git ignores."""
-    if any(os.path.lexists(folder / ".git") for folder in (source, *source.parents)):
-        listed, ignored = _list_files(source)
-        if listed or not _ignored_by_parent(source):
+    repository = _find_repository(source)
+    if repository is not None:
+        try:
+            top = "".join(_git_list(source, "rev-parse", "--show-toplevel")).removesuffix("\n")
+            listed, ignored = _list_files(source)
+        except WorkspaceError as exc:
+            raise WorkspaceError(f"{exc} (repository: {display_name(str(repository))})") from exc
+        if not source.is_relative_to(top):
+            raise WorkspaceError(
+                f"{display_name(str(repository))} belongs to another folder: {display_name(top)}"
+            )
+        in_ignored_folder = (
+            repository.parent != source
+            and run_git(["check-ignore", "-q", "--", PROBE], source).returncode == 0
+        )
+        if listed or not in_ignored_folder:
             return listed, ignored
     # An empty repository makes Git follow the folder's own .gitignore files.
     with tempfile.TemporaryDirectory(prefix="latch-git-") as temp:
@@ -230,7 +253,7 @@ def _reason_to_leave_out(source: Path, relative: str, info: os.stat_result) -> s
         if os.path.isabs(os.readlink(path)) or _leaves(path, source):
             return "link that leaves the folder"
     elif stat.S_ISDIR(info.st_mode):
-        return "separate repository"
+        return NESTED
     elif not stat.S_ISREG(info.st_mode):
         return "not a regular file"
     return None
@@ -259,6 +282,9 @@ def admit(source: Path, include: Sequence[str] = ()) -> Admission:
         else:
             admission.files.append(relative)
     admitted = {*admission.files, *admission.links}
+    for name, reason in list(admission.left_out.items()):
+        if reason == NESTED and any(path.startswith(f"{name}/") for path in admitted):
+            del admission.left_out[name]
     for name in ignored:
         relative = name.rstrip("/")
         if not is_ignored(relative) and relative not in admitted:

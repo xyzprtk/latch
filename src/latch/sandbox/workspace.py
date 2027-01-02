@@ -143,6 +143,8 @@ def create_session_workspace(
             try:
                 data, info = _read_source_file(source / relative)
             except PermissionError:
+                if Path(relative).name == ".gitignore":
+                    raise
                 left_out[relative] = UNREADABLE
                 continue
             signatures[relative] = _signature(info)

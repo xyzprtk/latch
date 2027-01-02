@@ -141,11 +141,80 @@ def test_include_must_name_something_inside_the_folder(source: Path, name: str) 
     assert not (source.parent / "state" / "sessions" / "s1").exists()
 
 
-def test_project_that_its_parent_repository_ignores_is_still_copied(tmp_path: Path) -> None:
-    _write(tmp_path, {"repo/.gitignore": "scratch/\n", "repo/scratch/app.py": "x"})
+@pytest.mark.parametrize("name", ["scratch", "scratch/deep", "scratch/very/deep"])
+@pytest.mark.parametrize("rule", ["scratch/", "/scratch/", "*", "scratch/*", "scratch/**"])
+def test_project_in_an_ignored_folder_is_still_copied(
+    tmp_path: Path, name: str, rule: str
+) -> None:
+    project = tmp_path / "repo" / name
+    _write(project, {"app.py": "x", "sub/b.py": "x", "out.txt": "x", ".gitignore": "out.txt\n"})
+    _write(tmp_path, {"repo/.gitignore": f"{rule}\n"})
     _git(tmp_path / "repo", "init", "-q")
-    paths = create_session_workspace(tmp_path / "repo" / "scratch", tmp_path / "state", "s1")
-    assert _names(paths.workspace) == ["app.py"]
+    paths = create_session_workspace(project, tmp_path / "state", "s1")
+    assert _names(paths.workspace) == [".gitignore", "app.py", "sub/b.py"]
+    _git(project, "add", "-f", "app.py")
+    forced = create_session_workspace(project, tmp_path / "state", "s2")
+    assert _names(forced.workspace) == ["app.py"]
+    assert "  sub" in (describe_left_out(forced) or "")
+
+
+def test_parent_rules_for_single_files_still_count(tmp_path: Path) -> None:
+    _write(tmp_path, {"repo/.gitignore": "*.cfg\n", "repo/p/passwords.cfg": MARKER})
+    _git(tmp_path / "repo", "init", "-q")
+    paths = create_session_workspace(tmp_path / "repo" / "p", tmp_path / "state", "s1")
+    assert _names(paths.workspace) == []
+
+
+def test_empty_git_folder_above_the_project_is_not_a_repository(source: Path) -> None:
+    (source.parent / ".git").mkdir()
+    assert _names(_session(source).workspace) == ["app.py", "tests/test_app.py"]
+
+
+def test_broken_repository_above_the_project_is_named(source: Path) -> None:
+    (source.parent / ".git").write_text("gitdir: /nowhere\n", encoding="utf-8")
+    with pytest.raises(WorkspaceError, match=f"repository: {source.parent}/.git"):
+        _session(source)
+
+
+def test_repository_of_another_folder_is_refused(source: Path) -> None:
+    _write(source, {".gitignore": "passwords.txt\n", "passwords.txt": MARKER})
+    _write(source.parent, {"other/passwords.txt": ""})
+    _git(source, "init", "-q")
+    _git(source, "config", "core.worktree", str(source.parent / "other"))
+    with pytest.raises(WorkspaceError):
+        _session(source)
+
+
+def test_unreadable_ignore_file_stops_the_copy(source: Path) -> None:
+    _write(source, {".gitignore": "passwords.txt\n", "passwords.txt": MARKER})
+    _git(source, "init", "-q")
+    (source / ".gitignore").chmod(0)
+    if os.access(source / ".gitignore", os.R_OK):
+        pytest.skip("running as root")
+    with pytest.raises(WorkspaceError, match=".gitignore"):
+        _session(source)
+
+
+def test_linked_worktree_and_submodule(source: Path) -> None:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    _write(source, {".gitignore": "out.txt\n"})
+    _git(source, "init", "-q")
+    _git(source, "add", "-A")
+    _git(source, *identity, "commit", "-qm", "start")
+    tree, top = source.parent / "tree", source.parent / "top"
+    _git(source, "worktree", "add", "-q", str(tree))
+    top.mkdir()
+    _git(top, "init", "-q")
+    _git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "lib")
+    for index, project in enumerate((tree, top / "lib")):
+        _write(project, {"out.txt": "x"})
+        paths = create_session_workspace(project, source.parent / "state", f"w{index}")
+        assert _names(paths.workspace) == [".gitignore", "app.py", "tests/test_app.py"]
+    outer = create_session_workspace(top, source.parent / "state", "outer")
+    assert "lib (separate repository)" in (describe_left_out(outer) or "")
+    whole = create_session_workspace(top, source.parent / "state", "whole", ["lib"])
+    assert "lib/app.py" in _names(whole.workspace)
+    assert "separate repository" not in (describe_left_out(whole) or "")
 
 
 def test_project_settings_cannot_start_a_program(source: Path) -> None:
@@ -361,6 +430,7 @@ def test_missing_objects_cannot_start_a_program(
     ).stdout.strip()
     _git(source, "update-index", "--skip-worktree", "sub/.gitignore")
     (source / "sub/.gitignore").unlink()
+    _write(source, {"sub/untracked.txt": "x"})
     (source / ".git/objects" / blob[:2] / blob[2:]).unlink()
     for key, value in {
         "core.repositoryformatversion": "1",

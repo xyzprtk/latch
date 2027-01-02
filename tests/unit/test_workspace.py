@@ -362,7 +362,9 @@ def test_users_permission_change_is_kept(tmp_path: Path) -> None:
     assert os.access(source / "other.py", os.X_OK)
 
 
-@pytest.mark.parametrize("obstacle", ["file in place of the folder", "empty folder", "link"])
+@pytest.mark.parametrize(
+    "obstacle", ["file in place of the folder", "empty folder", "linked folder"]
+)
 def test_obstacles_in_the_folder_do_not_block_other_files(tmp_path: Path, obstacle: str) -> None:
     source, paths = _shape(tmp_path, {"data/a.json": "x\n"})
     if obstacle == "file in place of the folder":
@@ -371,11 +373,22 @@ def test_obstacles_in_the_folder_do_not_block_other_files(tmp_path: Path, obstac
         (source / "new").write_text("user\n")
     else:
         _folder_to_file(paths.workspace)
-        if obstacle == "link":
-            (source / "data" / "link").symlink_to("../other.py")
+        if obstacle == "linked folder":
+            (source / "full").mkdir()
+            (source / "full" / "mine.py").write_text("user\n")
+            (source / "data" / "link").symlink_to("../full")
         else:
             (source / "data" / "empty").mkdir()
     _, _, by_hand = diff_workspace(paths, source)
     assert by_hand == (["new/a.py"] if "place" in obstacle else ["data", "data/a.json"])
     assert _apply_by_hand(source, paths) == 0
     assert (source / "other.py").read_text() == "o = 2\n"
+
+
+def test_change_from_a_failed_turn_is_remembered(tmp_path: Path) -> None:
+    source, paths = _shape(tmp_path, {})
+    accept_applied_changes(paths, source)
+    (paths.workspace / "other.py").write_text("o = 1\n")
+    assert _apply_by_hand(source, paths) == 0
+    accept_applied_changes(paths, source)
+    assert diff_workspace(paths, source)[2] == ["other.py"]
