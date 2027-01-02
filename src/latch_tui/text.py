@@ -4,13 +4,19 @@ _ESCAPE_SEQUENCE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])"
 )
 _CONTROL = re.compile(
-    "[\x00-\x08\x0b-\x1f\x7f-\x9f‎‏‪-‮⁦-⁩]"
+    "[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 
 
 def clean_text(text: str) -> str:
     text = _ESCAPE_SEQUENCE.sub("", text.replace("\r\n", "\n"))
     return _CONTROL.sub("", text).expandtabs(4)
+
+
+def reveal_controls(text: str) -> str:
+    return _CONTROL.sub(
+        lambda match: match.group().encode("unicode_escape").decode("ascii"), text
+    ).expandtabs(4)
 
 
 def split_unfinished_escape(text: str) -> tuple[str, str]:

@@ -142,10 +142,10 @@ ModalScreen {
 }
 
 .dialog {
-    width: 64;
+    width: 76;
     max-width: 92%;
     height: auto;
-    max-height: 90%;
+    max-height: 100%;
     padding: 1 2;
     border: round $accent;
     background: $surface;
@@ -158,6 +158,22 @@ ModalScreen {
 .dialog-subject {
     margin: 1 0;
     color: $text-accent;
+}
+
+.dialog-request {
+    height: auto;
+    max-height: 30vh;
+    margin: 1 0;
+    padding: 0 1;
+    border-left: solid $accent;
+    scrollbar-size-vertical: 1;
+}
+
+.dialog-rule {
+    height: auto;
+    max-height: 4;
+    color: $text-muted;
+    scrollbar-size-vertical: 1;
 }
 
 .dialog-buttons {

@@ -1,14 +1,20 @@
 import ast
 import asyncio
+import fcntl
+import os
+import pty
 import subprocess
 import sys
+import termios
+import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from textual import events
 from textual.pilot import Pilot
-from textual.widgets import Markdown, Static
+from textual.widgets import Button, Markdown, Static
 from typer.testing import CliRunner
 
 import latch.cli as cli
@@ -23,10 +29,12 @@ from latch.models.base import (
     TextDelta,
 )
 from latch.models.scripted import ScriptedModel, ScriptedReply, tool_call
+from latch.permissions.policy import PermissionRule
+from latch.permissions.store import load_rules
 from latch.sandbox.base import SandboxInfraError
 from latch.sandbox.local import LocalSandbox
 from latch_tui.app import LatchApp, MessageBox
-from latch_tui.dialogs import ConfirmFolder
+from latch_tui.dialogs import AskPermission, ConfirmFolder, describe_request
 from latch_tui.text import clean_text
 from latch_tui.transcript import Reply, ToolCallView, UserMessage
 
@@ -55,6 +63,7 @@ def _app(
     *,
     confirmed: bool = True,
     sandbox: type[FakeSandbox] = FakeSandbox,
+    saved_rules: list[PermissionRule] | None = None,
 ) -> LatchApp:
     source = tmp_path / "repo"
     source.mkdir(exist_ok=True)
@@ -66,7 +75,7 @@ def _app(
         source=source,
         state_dir=state,
         settings=Settings(),
-        saved_rules=[],
+        saved_rules=saved_rules or [],
         make_sandbox=lambda paths, settings: sandbox(paths.workspace),
         make_client=make_client,
     )
@@ -101,7 +110,6 @@ async def test_turn_shows_message_tool_calls_and_reply(tmp_path: Path) -> None:
             tool_calls=[
                 tool_call("read_file", {"path": "app.py"}, call_id="c1"),
                 tool_call("read_file", {"path": "gone.py"}, call_id="c2"),
-                tool_call("bash", {"command": "ls"}, call_id="c3"),
             ],
             finish_reason="tool_calls",
             cost_usd=0.25,
@@ -119,7 +127,6 @@ async def test_turn_shows_message_tool_calls_and_reply(tmp_path: Path) -> None:
         assert [(tool.tool_name, tool.state) for tool in tools] == [
             ("read_file", "ok"),
             ("read_file", "failed"),
-            ("bash", "denied"),
         ]
         assert "step 2/20" in str(app.query_one("#totals", Static).render())
 
@@ -244,20 +251,11 @@ async def test_missing_api_key_is_explained(tmp_path: Path) -> None:
 
 
 async def test_quit_during_a_turn_closes_the_sandbox(tmp_path: Path) -> None:
-    class Hanging:
-        async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
-            del request
-            yield AttemptStarted(attempt=1)
-            await asyncio.Event().wait()
-
-        async def aclose(self) -> None:
-            return None
-
     FakeSandbox.closed = 0
     app = _app(tmp_path, lambda settings: Hanging())
     async with app.run_test() as pilot:
         await _send(pilot, "hi")
-        await _until(pilot, lambda: app._status._activity == "thinking")
+        await _until(pilot, lambda: bool(app.query(Reply)))
         await pilot.press("ctrl+q")
         await _until(pilot, lambda: _idle(app))
     assert FakeSandbox.closed == 1
@@ -272,6 +270,15 @@ async def test_message_box_new_line_and_markup_stay_literal(tmp_path: Path) -> N
         await pilot.press("enter")
         await _until(pilot, lambda: _idle(app) and bool(app.query_one(Markdown).source))
         assert app.query_one(Markdown).source == "[red]plain[/red] red"
+
+
+async def test_keys_arriving_together_are_all_sent(tmp_path: Path) -> None:
+    app = _app(tmp_path, lambda settings: FakeModel([ScriptedReply(text="Done.")]))
+    async with app.run_test() as pilot:
+        for key in ("g", "ctrl+j", "o", "enter"):
+            app.post_message(events.Key(key, key if len(key) == 1 else None))
+        await _until(pilot, lambda: _idle(app))
+        assert app.query_one(UserMessage)._text == "g\no"
 
 
 async def test_view_follows_new_text_only_from_the_bottom(tmp_path: Path) -> None:
@@ -308,6 +315,268 @@ async def test_typing_returns_to_the_message_box(tmp_path: Path) -> None:
         await pilot.press("h", "i")
         assert app.query_one(MessageBox).text == "hi"
         assert app.focused is app.query_one(MessageBox)
+
+
+class Hanging:
+    async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+        del request
+        yield AttemptStarted(attempt=1)
+        yield TextDelta(text="unfinished")
+        await asyncio.Event().wait()
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _write_call(path: str, call_id: str = "w1") -> ScriptedReply:
+    return ScriptedReply(
+        tool_calls=[
+            tool_call("write_file", {"path": path, "content": "x\n"}, call_id=call_id)
+        ],
+        finish_reason="tool_calls",
+    )
+
+
+async def _dialog(pilot: Pilot[None]) -> AskPermission:
+    await _until(
+        pilot,
+        lambda: isinstance(pilot.app.screen, AskPermission) and pilot.app.screen.ready,
+    )
+    assert isinstance(pilot.app.screen, AskPermission)
+    return pilot.app.screen
+
+
+def _tool_states(app: LatchApp) -> list[str]:
+    return [tool.state for tool in app.query(ToolCallView)]
+
+
+async def test_permission_allow_once_and_deny(tmp_path: Path) -> None:
+    model = FakeModel(
+        [_write_call("a.txt", "w1"), _write_call("a.txt", "w2"), ScriptedReply(text="end")]
+    )
+    app = _app(tmp_path, lambda settings: model)
+    async with app.run_test() as pilot:
+        await _send(pilot, "write")
+        dialog = await _dialog(pilot)
+        shown = "\n".join(str(item.render()) for item in dialog.query(Static))
+        assert "Allow write_file?" in shown
+        assert "a.txt" in shown
+        assert "allow:write_file:" in shown
+        assert "waiting for you" in str(app._status._left.render())
+        await pilot.press("y")
+        await _until(pilot, lambda: app.screen is not dialog)
+        await _dialog(pilot)
+        await pilot.press("escape")
+        await _until(pilot, lambda: _idle(app))
+        assert _tool_states(app) == ["ok", "denied"]
+    assert not (tmp_path / "state" / "permissions.json").exists()
+    assert app._paths is not None
+    assert (app._paths.workspace / "a.txt").exists()
+    assert not (tmp_path / "repo" / "a.txt").exists()
+
+
+async def test_permission_always_is_saved_and_used_after_restart(tmp_path: Path) -> None:
+    first = FakeModel(
+        [_write_call("a.txt", "w1"), _write_call("a.txt", "w2"), ScriptedReply(text="end")]
+    )
+    app = _app(tmp_path, lambda settings: first)
+    async with app.run_test() as pilot:
+        await _send(pilot, "write")
+        await _dialog(pilot)
+        await pilot.press("a")
+        await _until(pilot, lambda: _idle(app))
+        assert _tool_states(app) == ["ok", "ok"]
+
+    saved = load_rules(tmp_path / "state" / "permissions.json")
+    assert [rule.tool for rule in saved] == ["write_file"]
+    second = FakeModel([_write_call("a.txt"), ScriptedReply(text="end")])
+    app = _app(tmp_path, lambda settings: second, saved_rules=saved)
+    async with app.run_test() as pilot:
+        assert saved[0].label in _notes(app)
+        await _send(pilot, "write again")
+        await _until(pilot, lambda: _idle(app))
+        assert _tool_states(app) == ["ok"]
+
+
+async def test_permission_buttons_fit_a_small_terminal(tmp_path: Path) -> None:
+    app = _app(tmp_path, lambda settings: FakeModel([]))
+    async with app.run_test(size=(80, 24)) as pilot:
+        dialog = AskPermission("bash", {"command": "echo a long command\n" * 40})
+        app.push_screen(dialog)
+        await _until(pilot, lambda: dialog.ready)
+        box = dialog.query_one(".dialog").content_region
+        for button in dialog.query(Button):
+            assert box.contains_region(button.region)
+
+
+async def test_typing_when_the_prompt_opens_does_not_answer_it(tmp_path: Path) -> None:
+    asked = asyncio.Event()
+
+    class WaitsToAsk(FakeModel):
+        async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+            await asked.wait()
+            async for event in super().complete(request):
+                yield event
+
+    model = WaitsToAsk([_write_call("a.txt"), ScriptedReply(text="end")])
+    app = _app(tmp_path, lambda settings: model)
+    async with app.run_test() as pilot:
+        await _send(pilot, "write")
+        await _until(pilot, lambda: _model_called(app))
+        await pilot.press("h", "e")
+        asked.set()
+        await _until(pilot, lambda: isinstance(app.screen, AskPermission))
+        await pilot.press("y", "a", "n", "enter")
+        assert isinstance(app.screen, AskPermission)
+        assert app._message_box.text == "heyan"
+        await _dialog(pilot)
+        await pilot.press("n")
+        await _until(pilot, lambda: _idle(app))
+        assert _tool_states(app) == ["denied"]
+
+
+def _model_called(app: LatchApp) -> bool:
+    return app._status._activity == "thinking"
+
+
+async def _assert_next_message_works(
+    pilot: Pilot[None], app: LatchApp, clients: list[TurnClient]
+) -> None:
+    clients.append(FakeModel([ScriptedReply(text="still working")]))
+    await _send(pilot, "next")
+    await _until(
+        pilot,
+        lambda: _idle(app)
+        and bool(app.query(Markdown))
+        and app.query(Markdown).last().source == "still working",
+    )
+
+
+@pytest.mark.parametrize("key", ["escape", "ctrl+c"])
+async def test_cancel_during_a_reply(tmp_path: Path, key: str) -> None:
+    clients: list[TurnClient] = [Hanging()]
+    app = _app(tmp_path, lambda settings: clients.pop(0))
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, lambda: bool(app.query(Reply)))
+        await pilot.press(key)
+        await _until(pilot, lambda: _idle(app) and not app.query(Reply))
+        assert "Cancelled." in _notes(app)
+        await _assert_next_message_works(pilot, app, clients)
+
+
+async def test_cancel_during_a_command_stops_it(tmp_path: Path) -> None:
+    command = "sleep 0.6; echo late > late.txt"
+    clients: list[TurnClient] = [
+        FakeModel(
+            [
+                ScriptedReply(
+                    tool_calls=[tool_call("bash", {"command": command})],
+                    finish_reason="tool_calls",
+                )
+            ]
+        )
+    ]
+    app = _app(tmp_path, lambda settings: clients.pop(0))
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        await pilot.press("y")
+        await _until(pilot, lambda: app._status._activity == "running bash")
+        await pilot.pause(0.2)
+        await pilot.press("escape")
+        await _until(pilot, lambda: _idle(app))
+        assert _tool_states(app) == ["stopped"]
+        await pilot.pause(0.7)
+        assert app._paths is not None
+        assert not (app._paths.workspace / "late.txt").exists()
+        await _assert_next_message_works(pilot, app, clients)
+
+
+async def test_cancel_at_a_permission_prompt(tmp_path: Path) -> None:
+    clients: list[TurnClient] = [FakeModel([_write_call("a.txt")])]
+    app = _app(tmp_path, lambda settings: clients.pop(0))
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _dialog(pilot)
+        await pilot.press("ctrl+c")
+        await _until(pilot, lambda: _idle(app))
+        assert len(app.screen_stack) == 1
+        assert _tool_states(app) == ["stopped"]
+        await _assert_next_message_works(pilot, app, clients)
+
+
+async def test_cancel_while_the_sandbox_starts_returns_the_message(tmp_path: Path) -> None:
+    class SlowStart(FakeSandbox):
+        async def start(self) -> None:
+            starting.set()
+            await cancelled.wait()
+
+    starting = asyncio.Event()
+    cancelled = asyncio.Event()
+    FakeSandbox.closed = 0
+    app = _app(tmp_path, lambda settings: FakeModel([]), sandbox=SlowStart)
+    async with app.run_test() as pilot:
+        await _send(pilot, "hi")
+        await _until(pilot, starting.is_set)
+        await pilot.press("escape")
+        await pilot.press("escape")
+        cancelled.set()
+        await _until(pilot, lambda: _idle(app))
+        await pilot.pause()
+        assert app.query_one(MessageBox).text == "hi"
+        assert "not sent" in _notes(app)
+    assert FakeSandbox.closed == 1
+
+
+async def test_ctrl_c_copies_or_quits_when_idle(tmp_path: Path) -> None:
+    app = _app(tmp_path, lambda settings: FakeModel([]))
+    async with app.run_test() as pilot:
+        box = app.query_one(MessageBox)
+        box.insert("copy me")
+        box.select_all()
+        await pilot.press("ctrl+c", "ctrl+c", "ctrl+c")
+        assert app.clipboard == "copy me"
+        assert app.is_running
+        box.clear()
+        await pilot.press("ctrl+c")
+        assert app._exit is False
+        await pilot.press("ctrl+c")
+        assert app._exit is True
+
+
+def test_closing_the_terminal_ends_the_app() -> None:
+    master, slave = pty.openpty()
+    process = subprocess.Popen(
+        [sys.executable, str(SRC.parent / "scripts" / "tui_demo.py")],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env={**os.environ, "TERM": "xterm-256color"},
+        start_new_session=True,
+        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+    )
+    os.close(slave)
+    try:
+        output = b""
+        deadline = time.monotonic() + 20
+        while b"ready" not in output and time.monotonic() < deadline:
+            output += os.read(master, 65536)
+        os.close(master)
+        assert process.wait(timeout=10) == 0
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_permission_request_shows_hidden_characters() -> None:
+    assert describe_request({"command": "ls\x1b[8m; rm -rf .\x1b[0m\r"}) == (
+        "ls\\x1b[8m; rm -rf .\\x1b[0m\\r"
+    )
+    assert describe_request(
+        {"path": "a.py", "old_text": "x = 1", "new_text": "x = 2\ny = 3"}
+    ) == "a.py\n\n- x = 1\n+ x = 2\n+ y = 3"
+    assert describe_request({"args": "-x", "timeout_s": 5.0}) == 'args: "-x"\ntimeout_s: 5.0'
 
 
 def test_clean_text_removes_terminal_control() -> None:

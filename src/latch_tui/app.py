@@ -1,15 +1,19 @@
 import asyncio
+import os
+import signal
+import sys
 import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
 from textual.message import Message
+from textual.screen import ModalScreen
 from textual.widgets import Footer, Static, TextArea
 from textual.worker import Worker
 
@@ -32,12 +36,15 @@ from latch.interactive import (
     save_confirmed_directory,
 )
 from latch.models.base import UsageLimitError
-from latch.permissions.policy import PermissionRule
+from latch.permissions.policy import PermissionRule, PromptAnswer
 from latch.sandbox.workspace import SessionPaths, create_session_workspace
 from latch.telemetry.tracing import export_trace_in_background
-from latch_tui.dialogs import ConfirmFolder
+from latch_tui.dialogs import AskPermission, ConfirmFolder
 from latch_tui.text import clean_text, format_duration
 from latch_tui.transcript import Transcript
+
+TAnswer = TypeVar("TAnswer")
+QUIT_AGAIN_S = 2.0
 
 
 class ObservedSessionStore(SessionStore):
@@ -60,9 +67,20 @@ class MessageBox(TextArea):
             self.text = text
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("enter", "submit", "Send", priority=True),
-        Binding("ctrl+j", "new_line", "New line", priority=True),
+        Binding("enter", "submit", "Send"),
+        Binding("ctrl+j", "new_line", "New line"),
     ]
+
+    async def _on_key(self, event: events.Key) -> None:
+        if event.key not in ("enter", "ctrl+j"):
+            await super()._on_key(event)
+            return
+        event.stop()
+        event.prevent_default()
+        if event.key == "enter":
+            self.action_submit()
+        else:
+            self.action_new_line()
 
     def action_submit(self) -> None:
         if self.text.strip():
@@ -134,7 +152,11 @@ class StatusBar(Horizontal):
 class LatchApp(App[None]):
     TITLE = "latch"
     CSS_PATH = "style.tcss"
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("ctrl+q", "quit", "Quit", priority=True)]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel_turn", "Cancel"),
+        Binding("ctrl+c", "interrupt", "Cancel or quit", show=False, priority=True),
+        Binding("ctrl+q", "quit", "Quit", priority=True),
+    ]
 
     def __init__(
         self,
@@ -155,14 +177,18 @@ class LatchApp(App[None]):
         self._policy = interactive_policy(
             state_dir,
             saved_rules,
-            prompt=None,
+            prompt=self._ask_permission,
             on_save_error=lambda exc: self._transcript.note(
                 f"Could not save permission rule: {exc}", error=True
             ),
         )
         self._store: ObservedSessionStore | None = None
         self._paths: SessionPaths | None = None
+        self._saved_rules = saved_rules
         self._turn: Worker[None] | None = None
+        self._stopping = False
+        self._quitting = False
+        self._interrupted_at = float("-inf")
         self._transcript = Transcript()
         self._status = StatusBar(settings.max_steps)
         self._message_box = MessageBox(
@@ -185,7 +211,33 @@ class LatchApp(App[None]):
         self._transcript.note(
             "Latch works on a copy of this folder. Your files stay as they are."
         )
+        if self._saved_rules:
+            labels = "\n".join(f"  {rule.label}" for rule in self._saved_rules)
+            self._transcript.note(f"Saved permission rules:\n{labels}")
         self._message_box.focus()
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGTERM, self._on_stop_signal)
+
+        def terminal_closed(*_: object) -> None:
+            self._leave_terminal()
+            loop.call_soon_threadsafe(self._on_stop_signal)
+
+        # The kernel sends SIGCONT next, and Textual then restarts its output.
+        # A loop handler would run too late to stop that reaching the dead terminal.
+        if not self.is_headless:
+            signal.signal(signal.SIGHUP, terminal_closed)
+
+    async def on_event(self, event: events.Event) -> None:
+        if (
+            isinstance(event, events.Key)
+            and isinstance(self.screen, AskPermission)
+            and (event.is_printable or event.key == "enter")
+            and self.screen.still_typing()
+        ):
+            if event.character and event.is_printable:
+                self._message_box.insert(event.character)
+            return
+        await super().on_event(event)
 
     def on_key(self, event: events.Key) -> None:
         if (
@@ -198,39 +250,101 @@ class LatchApp(App[None]):
             self._message_box.insert(event.character)
 
     def on_message_box_submitted(self, message: MessageBox.Submitted) -> None:
-        if self._turn is not None and not self._turn.is_finished:
+        if self._turn_active:
             self.notify("Wait for this turn to finish. Your message is kept.")
             return
+        self._stopping = False
         self._turn = self.run_worker(
             self._run_turn(message.text), name="turn", exit_on_error=False
         )
+        self.refresh_bindings()
+
+    def on_worker_state_changed(self) -> None:
+        self.refresh_bindings()
+
+    @property
+    def _turn_active(self) -> bool:
+        return self._turn is not None and not self._turn.is_finished
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action == "cancel_turn":
+            return self._turn_active and not self._stopping
+        return super().check_action(action, parameters)
+
+    def action_cancel_turn(self) -> None:
+        if self._turn is None or not self._turn_active or self._stopping:
+            return
+        self._stopping = True
+        self._turn.cancel()
+        self._status.set_activity("stopping")
+        self.refresh_bindings()
+
+    def action_interrupt(self) -> None:
+        selected = self.screen.get_selected_text() or self._message_box.selected_text
+        if selected:
+            self.copy_to_clipboard(selected)
+        elif self._turn_active:
+            self.action_cancel_turn()
+        elif time.monotonic() - self._interrupted_at < QUIT_AGAIN_S:
+            self.exit()
+        else:
+            self._interrupted_at = time.monotonic()
+            self.notify("Press ctrl+c again to quit.")
 
     async def action_quit(self) -> None:
-        turn = self._turn
-        if turn is not None and not turn.is_finished:
-            turn.cancel()
-            self._status.set_activity("stopping")
-            self.run_worker(self._quit_after(turn), name="quit")
+        if self._turn is None or not self._turn_active or self._quitting:
+            self.exit()
             return
-        self.exit()
+        self._quitting = True
+        self.action_cancel_turn()
+        self.run_worker(self._quit_after(self._turn), name="quit")
 
     async def _quit_after(self, turn: Worker[None]) -> None:
         while not turn.is_finished:
             await asyncio.sleep(0.05)
         self.exit()
 
+    def _leave_terminal(self) -> None:
+        nowhere = os.open(os.devnull, os.O_RDWR)
+        for stream in (sys.__stdin__, sys.__stdout__, sys.__stderr__):
+            if stream is not None:
+                os.dup2(nowhere, stream.fileno())
+        os.close(nowhere)
+
+    def _on_stop_signal(self) -> None:
+        if not self._quitting:
+            self.run_worker(self.action_quit(), name="stop signal")
+
     def _on_session_event(self, event: Event) -> None:
         self._transcript.add_event(event)
-        self._status.add_event(event)
+        if not self._stopping:
+            self._status.add_event(event)
 
     def _on_reply_text(self, text: str) -> None:
         self._transcript.add_text(text)
         self._status.set_activity("replying")
 
+    async def _ask(self, dialog: ModalScreen[TAnswer]) -> TAnswer:
+        try:
+            return await self.push_screen_wait(dialog)
+        except asyncio.CancelledError:
+            while dialog in self.screen_stack:
+                self.pop_screen()
+            raise
+
+    async def _ask_permission(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> PromptAnswer:
+        self._status.set_activity("waiting for you")
+        self.bell()
+        answer = await self._ask(AskPermission(tool_name, arguments))
+        self._status.set_activity(f"running {clean_text(tool_name)}")
+        return answer
+
     async def _confirm_folder(self) -> bool:
         if str(self._source) in confirmed_directories(self._state_dir):
             return True
-        if not await self.push_screen_wait(ConfirmFolder(self._source)):
+        if not await self._ask(ConfirmFolder(self._source)):
             return False
         save_confirmed_directory(self._source, self._state_dir)
         return True
@@ -282,4 +396,5 @@ class LatchApp(App[None]):
         finally:
             if self._transcript.drop_pending_user():
                 self._message_box.text = message
+                self._transcript.note("This message was not sent. It is back in the box.")
             self._status.set_activity("")
