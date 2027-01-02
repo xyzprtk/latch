@@ -19,7 +19,7 @@ uv run python scripts/demo.py
 
 The demo replays a recorded model trace from `tests/integration/fixtures/replay_calc.jsonl`, repairs a bug in a temporary workspace, runs the tests, and prints the final diff. It needs no API key and makes no network request. On this machine a fresh clone reached the finished demo in about five seconds.
 
-To run a real agent against a directory (ask for confirmation before sending anything, and Docker is required for the sandbox):
+To run a real agent against a directory (Docker is required for the sandbox):
 
 ```sh
 docker build -t latch-bench/py312:dev -f bench/images/py312.Dockerfile .
@@ -34,6 +34,16 @@ Latch copies only what the session needs, and lists what it left out:
 - **Files that may hold secrets** are never copied, even when Git tracks them. Examples are `.env`, private keys and `credentials.json`. This goes by file name and by private key headers, so a password inside an ordinary source file is still copied, and a test fixture named like a secret, such as `token.json`, stays out.
 - **Files that Git ignores** stay out, also when the folder has a `.gitignore` but no repository. Latch stops if Git cannot list the files or read its ignore rules, or if Git ignores everything in the folder. A project inside a folder that Git ignores still works, and then only its own `.gitignore` counts. If your tests need one, such as a generated `_version.py`, add `--include path/to/_version.py` to `latch run` or `latch chat`. Including a folder adds everything in it except secrets. The terminal app does not have this option yet.
 - **Links that lead outside the folder**, special files such as sockets, and other repositories inside the folder stay out. Empty folders are not copied.
+
+Before anything is sent, Latch shows the folder, the provider's address and what goes there: your messages, the contents of files the agent reads, the output of commands it runs, and your API key. It asks once, and again if any of these change. Consents given to older versions are asked again. `latch resume` always uses the address the session started with. If `LATCH_BASE_URL` or your config file now gives another one, it asks first.
+
+Secrets that Latch knows about are replaced with `[hidden by Latch]` in what the model receives, in the session log, and in traces and exports. These are your API key, common token formats such as GitHub and AWS keys, and passwords and keys that Latch reads from the files it left out. Three limits to know:
+
+- A password that is a plain lowercase word, is shorter than 8 characters, or appears only in an ordinary source file is not recognised. Nor is one inside a folder that Git ignores, and encoding a secret also gets past this.
+- The session's copy of your project and the saved patch are not changed, so a secret in an ordinary source file is still there.
+- The agent cannot use its file tools to write the replacement text over a real value, but a shell command could. Review the patch.
+
+Sessions are stored in files that only you can open. Latch removes a session 30 days after its last use, and `latch delete <session-id>` removes one now. Benchmark trials are never removed this way.
 
 The state folder (`~/.local/state/latch`, or `--state-dir`) and your project must not be inside each other. Sessions made by an older Latch, which did not leave these files out, cannot be resumed.
 
