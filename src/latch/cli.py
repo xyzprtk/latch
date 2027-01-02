@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sys
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -154,13 +155,57 @@ def _export_session_trace(state_dir: Path, session_id: str) -> None:
         export_trace_in_background(events)
 
 
-app = typer.Typer(add_completion=False, no_args_is_help=True)
+app = typer.Typer(add_completion=False)
 eval_app = typer.Typer(add_completion=False, no_args_is_help=True)
 
 
-@app.callback()
-def _main() -> None:
-    """Latch command line."""
+@app.callback(invoke_without_command=True)
+def _main(ctx: typer.Context) -> None:
+    """Latch command line. Run without a command to open the terminal app."""
+    if ctx.invoked_subcommand is not None:
+        return
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        typer.echo(ctx.get_help(), err=True)
+        raise typer.Exit(code=2)
+    _open_terminal_app()
+
+
+def _open_terminal_app() -> None:
+    from latch_tui.app import LatchApp
+
+    state = default_state_dir().resolve()
+    try:
+        settings = load_settings()
+        saved_rules = load_rules(state / PERMISSIONS_FILE)
+    except (ConfigError, PermissionStoreError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    LatchApp(
+        source=Path.cwd().resolve(),
+        state_dir=state,
+        settings=settings,
+        saved_rules=saved_rules,
+        make_sandbox=_make_sandbox,
+        make_client=_make_client,
+    ).run()
+
+
+def _make_sandbox(paths: SessionPaths, settings: Settings) -> ContainerSandbox:
+    return ContainerSandbox(
+        workspace=paths.workspace,
+        artifacts_dir=paths.artifacts,
+        image=settings.sandbox_image,
+        runtime=settings.sandbox_runtime,
+    )
+
+
+def _make_client(settings: Settings) -> OpenAIChatClient:
+    return OpenAIChatClient(
+        api_key=read_api_key(),
+        base_url=settings.base_url,
+        usage_url=DEFAULT_USAGE_URL,
+        timeout_s=60.0,
+    )
 
 
 app.add_typer(eval_app, name="eval")

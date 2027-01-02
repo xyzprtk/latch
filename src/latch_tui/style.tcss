@@ -1,0 +1,171 @@
+Screen {
+    layout: vertical;
+}
+
+#header {
+    height: 1;
+    padding: 0 2;
+    background: $panel;
+}
+
+#brand {
+    width: auto;
+    margin-right: 2;
+    color: $text-accent;
+    text-style: bold;
+}
+
+#folder {
+    width: 1fr;
+    color: $text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#model {
+    width: auto;
+    margin-left: 2;
+}
+
+Transcript {
+    height: 1fr;
+    padding: 1 2;
+    scrollbar-size-vertical: 1;
+}
+
+UserMessage, Reply {
+    height: auto;
+    margin: 1 0;
+}
+
+.speaker {
+    text-style: bold;
+    color: $text-muted;
+}
+
+UserMessage .speaker {
+    color: $text-accent;
+}
+
+Reply Markdown {
+    height: auto;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+}
+
+Reply MarkdownBlock:last-child {
+    margin-bottom: 0;
+}
+
+ToolCallView {
+    height: auto;
+    padding: 0 1;
+}
+
+ToolCallView:hover, ToolCallView:focus {
+    background: $boost;
+}
+
+.tool-line {
+    height: 1;
+}
+
+.tool-name {
+    width: 17;
+}
+
+.tool-target {
+    width: 1fr;
+    color: $text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.tool-status {
+    width: auto;
+    margin-left: 2;
+}
+
+.-failed .tool-status {
+    color: $text-error;
+}
+
+.tool-detail {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    border-left: solid $border-blurred;
+    color: $text-muted;
+}
+
+.note {
+    height: auto;
+    margin: 1 0;
+    color: $text-muted;
+}
+
+.note.-error {
+    color: $text-error;
+}
+
+MessageBox {
+    height: auto;
+    min-height: 3;
+    max-height: 9;
+    margin: 0 1;
+    padding: 0 1;
+    border: round $border-blurred;
+    background: transparent;
+}
+
+MessageBox:focus {
+    border: round $accent;
+}
+
+StatusBar {
+    height: 1;
+    padding: 0 2;
+}
+
+#activity {
+    width: 1fr;
+}
+
+#totals {
+    width: auto;
+    color: $text-muted;
+}
+
+ModalScreen {
+    align: center middle;
+}
+
+.dialog {
+    width: 64;
+    max-width: 92%;
+    height: auto;
+    max-height: 90%;
+    padding: 1 2;
+    border: round $accent;
+    background: $surface;
+}
+
+.dialog-title {
+    text-style: bold;
+}
+
+.dialog-subject {
+    margin: 1 0;
+    color: $text-accent;
+}
+
+.dialog-buttons {
+    height: auto;
+    margin-top: 1;
+    align-horizontal: right;
+}
+
+.dialog-buttons Button {
+    margin-left: 2;
+}
