@@ -215,7 +215,8 @@ def _candidates(source: Path) -> tuple[list[str], list[str]]:
             raise WorkspaceError(f"{exc} (repository: {display_name(str(repository))})") from exc
         if top != str(repository.parent):
             raise WorkspaceError(
-                f"{display_name(str(repository))} belongs to another folder: {display_name(top)}"
+                f"Git does not use {display_name(str(repository))} for this folder, but the "
+                f"repository in {display_name(top)}. If the first one is left over, remove it."
             )
         if listed or repository.parent == source or not _is_ignored_folder(source):
             return listed, ignored
@@ -223,6 +224,24 @@ def _candidates(source: Path) -> tuple[list[str], list[str]]:
     with tempfile.TemporaryDirectory(prefix="latch-git-") as temp:
         _git_list(source, "init", "-q", "--bare", "--template=", temp)
         return _list_files(source, f"--git-dir={temp}", f"--work-tree={source}")
+
+
+def _unreadable_folders(source: Path, skip: set[str]) -> list[str]:
+    """Find folders that Git passes over because it may not open them."""
+    unreadable: list[str] = []
+
+    def relative(path: str) -> str:
+        return Path(path).relative_to(source).as_posix()
+
+    for folder, folders, _ in os.walk(
+        source, onerror=lambda error: unreadable.append(relative(error.filename))
+    ):
+        folders[:] = [
+            name
+            for name in folders
+            if name not in IGNORED_NAMES and relative(os.path.join(folder, name)) not in skip
+        ]
+    return unreadable
 
 
 def _included(source: Path, include: Sequence[str]) -> Iterator[str]:
@@ -283,6 +302,9 @@ def admit(source: Path, include: Sequence[str] = ()) -> Admission:
             admission.links[relative] = os.readlink(source / relative)
         else:
             admission.files.append(relative)
+    skip = {name.rstrip("/") for name in (*listed, *ignored)}
+    for name in _unreadable_folders(source, skip):
+        admission.left_out[name] = UNREADABLE
     admitted = {*admission.files, *admission.links}
     for name, reason in list(admission.left_out.items()):
         if reason == NESTED and any(path.startswith(f"{name}/") for path in admitted):
@@ -291,7 +313,7 @@ def admit(source: Path, include: Sequence[str] = ()) -> Admission:
         relative = name.rstrip("/")
         if not is_ignored(relative) and relative not in admitted:
             admission.left_out.setdefault(relative, SECRET if is_secret(relative) else IGNORED)
-    if not admitted and IGNORED in admission.left_out.values():
+    if not admitted and set(admission.left_out.values()) == {IGNORED}:
         raise WorkspaceError(
             f"Git ignores everything in {display_name(str(source))}, so there is nothing to work "
             "on. To use some of these files, name them with --include."

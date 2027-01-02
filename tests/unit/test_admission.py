@@ -621,3 +621,63 @@ def test_project_path_that_is_not_utf8_is_refused(tmp_path: Path) -> None:
     _write(source, {"app.py": ""})
     with pytest.raises(WorkspaceError, match="not valid UTF-8"):
         create_session_workspace(source, tmp_path / "state", "s1")
+
+
+@pytest.mark.parametrize("other", [".env", "linked", "nested/app.py"])
+def test_folder_with_other_files_left_out_is_not_called_ignored(tmp_path: Path, other: str) -> None:
+    new = tmp_path / "top" / "new"
+    _write(new, {"debug.log": "x"})
+    _write(tmp_path, {"top/.gitignore": "*.log\n"})
+    _git(tmp_path / "top", "init", "-q")
+    if other == "linked":
+        (new / other).symlink_to("/tmp")
+    else:
+        _write(new, {other: MARKER})
+    if other.startswith("nested"):
+        _git(new / "nested", "init", "-q")
+    paths = create_session_workspace(new, tmp_path / "state", "s1")
+    assert _names(paths.workspace) == []
+    summary = describe_left_out(paths) or ""
+    assert other.split("/")[0] in summary
+    assert "debug.log (ignored by Git)" in summary
+
+
+def test_folder_with_only_a_safe_link_is_used(source: Path) -> None:
+    _git(source, "init", "-q")
+    _write(source, {".gitignore": "*\n!alias.py\n"})
+    (source / "alias.py").symlink_to("app.py")
+    assert _names(_session(source).workspace) == ["alias.py"]
+
+
+@pytest.mark.parametrize("repository", [True, False])
+@pytest.mark.parametrize("mode", [0o000, 0o111])
+def test_unreadable_folder_is_listed(source: Path, repository: bool, mode: int) -> None:
+    _write(source, {"pgdata/f": "x", ".gitignore": "skipped/\n", "skipped/f": "x"})
+    if repository:
+        _git(source, "init", "-q")
+    for name in ("pgdata", "skipped"):
+        (source / name).chmod(mode)
+    if os.access(source / "pgdata", os.R_OK):
+        pytest.skip("running as root")
+    summary = describe_left_out(_session(source)) or ""
+    for name in ("pgdata", "skipped"):
+        (source / name).chmod(0o755)
+    assert "pgdata (cannot be read)" in summary
+    assert "skipped (ignored by Git)" in summary
+
+
+def test_failed_ignore_check_does_not_drop_the_parents_rules(
+    source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _git(source.parent, "init", "-q")
+    _write(source.parent, {".gitignore": "repo/\n"})
+
+    def fail(arguments: list[str], cwd: Path) -> subprocess.CompletedProcess[bytes]:
+        result = run_git(arguments, cwd)
+        if "check-ignore" in arguments:
+            result.returncode = 128
+        return result
+
+    monkeypatch.setattr(admission, "run_git", fail)
+    with pytest.raises(WorkspaceError, match="ignores everything"):
+        _session(source)
