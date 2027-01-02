@@ -391,4 +391,5 @@ def test_change_from_a_failed_turn_is_remembered(tmp_path: Path) -> None:
     (paths.workspace / "other.py").write_text("o = 1\n")
     assert _apply_by_hand(source, paths) == 0
     accept_applied_changes(paths, source)
+    accept_applied_changes(paths, source)
     assert diff_workspace(paths, source)[2] == ["other.py"]

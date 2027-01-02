@@ -67,6 +67,7 @@ def _names(root: Path) -> list[str]:
         "credentials.json",
         "terraform.tfstate",
         ".npmrc",
+        ".terraformrc",
         ".env-local",
         ".env~",
         ".env/prod",
@@ -142,7 +143,7 @@ def test_include_must_name_something_inside_the_folder(source: Path, name: str) 
 
 
 @pytest.mark.parametrize("name", ["scratch", "scratch/deep", "scratch/very/deep"])
-@pytest.mark.parametrize("rule", ["scratch/", "/scratch/", "*", "scratch/*", "scratch/**"])
+@pytest.mark.parametrize("rule", ["scratch/", "/scratch/", "*"])
 def test_project_in_an_ignored_folder_is_still_copied(
     tmp_path: Path, name: str, rule: str
 ) -> None:
@@ -158,11 +159,36 @@ def test_project_in_an_ignored_folder_is_still_copied(
     assert "  sub" in (describe_left_out(forced) or "")
 
 
-def test_parent_rules_for_single_files_still_count(tmp_path: Path) -> None:
-    _write(tmp_path, {"repo/.gitignore": "*.cfg\n", "repo/p/passwords.cfg": MARKER})
+@pytest.mark.parametrize(
+    "rules",
+    [
+        "*.cfg\npasswords",
+        "*\n!*/\n!*.py",
+        "*\n!*/\n!*.*\n*.cfg",
+        "conf/*\n!conf/*.py",
+        "conf/*",
+        "conf/**",
+    ],
+)
+def test_folder_with_only_ignored_files_is_refused(tmp_path: Path, rules: str) -> None:
+    conf = tmp_path / "repo" / "conf"
+    _write(conf, {"database.cfg": MARKER, "passwords": MARKER})
+    _write(tmp_path, {"repo/.gitignore": f"{rules}\n"})
     _git(tmp_path / "repo", "init", "-q")
-    paths = create_session_workspace(tmp_path / "repo" / "p", tmp_path / "state", "s1")
-    assert _names(paths.workspace) == []
+    with pytest.raises(WorkspaceError, match="ignores everything"):
+        create_session_workspace(conf, tmp_path / "state", "s1")
+    named = create_session_workspace(conf, tmp_path / "state", "s2", ["passwords"])
+    assert _names(named.workspace) == ["passwords"]
+    assert "database.cfg (ignored by Git)" in (describe_left_out(named) or "")
+
+
+def test_own_repository_counts_even_when_a_parent_ignores_it(source: Path) -> None:
+    _git(source.parent, "init", "-q")
+    _write(source.parent, {".gitignore": "repo/\n"})
+    _git(source, "init", "-q")
+    (source / ".git" / "info" / "exclude").write_text("*\n", encoding="utf-8")
+    with pytest.raises(WorkspaceError, match="ignores everything"):
+        _session(source)
 
 
 def test_empty_git_folder_above_the_project_is_not_a_repository(source: Path) -> None:
@@ -172,27 +198,53 @@ def test_empty_git_folder_above_the_project_is_not_a_repository(source: Path) ->
 
 def test_broken_repository_above_the_project_is_named(source: Path) -> None:
     (source.parent / ".git").write_text("gitdir: /nowhere\n", encoding="utf-8")
-    with pytest.raises(WorkspaceError, match=f"repository: {source.parent}/.git"):
+    with pytest.raises(WorkspaceError, match=rf"\(repository: {source.parent}/.git\)"):
         _session(source)
 
 
-def test_repository_of_another_folder_is_refused(source: Path) -> None:
+@pytest.mark.parametrize("other", ["other", "."])
+def test_repository_of_another_folder_is_refused(source: Path, other: str) -> None:
     _write(source, {".gitignore": "passwords.txt\n", "passwords.txt": MARKER})
     _write(source.parent, {"other/passwords.txt": ""})
     _git(source, "init", "-q")
-    _git(source, "config", "core.worktree", str(source.parent / "other"))
+    _git(source, "config", "core.worktree", str(source.parent / other))
     with pytest.raises(WorkspaceError):
         _session(source)
 
 
-def test_unreadable_ignore_file_stops_the_copy(source: Path) -> None:
-    _write(source, {".gitignore": "passwords.txt\n", "passwords.txt": MARKER})
-    _git(source, "init", "-q")
-    (source / ".gitignore").chmod(0)
-    if os.access(source / ".gitignore", os.R_OK):
-        pytest.skip("running as root")
-    with pytest.raises(WorkspaceError, match=".gitignore"):
-        _session(source)
+@pytest.mark.parametrize(
+    "locked", [".git", ".gitignore", "repo/.gitignore", ".git/info/exclude", "link"]
+)
+def test_ignore_rules_that_cannot_be_read_stop_the_copy(source: Path, locked: str) -> None:
+    top = source.parent / "top"
+    _write(top, {"repo/app.py": "", "repo/passwords.txt": MARKER, "rules": "passwords.txt\n"})
+    _write(top, {".gitignore": "passwords.txt\n", "repo/.gitignore": "x\n"})
+    _git(top, "init", "-q")
+    path = top / (".gitignore" if locked == "link" else locked)
+    if locked == "link":
+        path.unlink()
+        path.symlink_to("rules")
+    else:
+        path.chmod(0)
+        if os.access(path, os.R_OK):
+            pytest.skip("running as root")
+    with pytest.raises(WorkspaceError, match="Git could not list"):
+        create_session_workspace(top / "repo", source.parent / "state", "s1")
+    if locked != "link":
+        path.chmod(0o755)
+
+
+@pytest.mark.parametrize("name", ["with space", "line\nbreak", "ends\n", "h\u00e9llo", ":odd"])
+def test_unusual_project_names(tmp_path: Path, name: str) -> None:
+    for index, root in enumerate((tmp_path / name, tmp_path / "home" / "deep" / name)):
+        _write(root, {"app.py": "", ".gitignore": "out.txt\n", "out.txt": ""})
+        if index == 0:
+            _git(root, "init", "-q")
+        else:
+            _write(tmp_path / "home", {".gitignore": "*\n"})
+            _git(tmp_path / "home", "init", "-q")
+        paths = create_session_workspace(root, tmp_path / "state", f"s{index}")
+        assert _names(paths.workspace) == [".gitignore", "app.py"]
 
 
 def test_linked_worktree_and_submodule(source: Path) -> None:
