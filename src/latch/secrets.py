@@ -12,15 +12,20 @@ HIDDEN = "[hidden by Latch]"
 MIN_LENGTH = 8
 MAX_FILE_BYTES = 1_000_000
 
-# Code often names the two key markers, so only real key lines between them count.
-KEY_GAP = r"(?:\\[nrt]|[^A-Za-z]){0,60}?"
+KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
+KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")
+KEY_RUN = re.compile(r"[A-Za-z0-9+/=]{40}")
+LINE_BREAK = re.compile(r"\n|\\n")
+MAX_KEY_LINE = 8000
+# What grep puts before a line, as in "path:12:".
+GREP_PLACE = re.compile(r".{1,200}?[:-]\d+[:-]|[^\s:]{1,200}:")
+KEY_LINE = re.compile(r"[^A-Za-z]*(?:[bru]{1,2}[\"'])?[A-Za-z0-9+/=]{40,}(?:[^A-Za-z].*)?")
+# A blank line, a header such as "Proc-Type: 4,ENCRYPTED", or the short last line of a key.
+KEY_FILLER = re.compile(
+    r"[^A-Za-z]*(?:[bru]{1,2}[\"'])?(?:[A-Za-z-]{1,20}: .{0,100}|[A-Za-z0-9+/=]{0,39}[^A-Za-z]*)"
+)
 KNOWN_FORMATS = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
-    rf"(?:{KEY_GAP}[A-Za-z-]{{1,20}}: [^\n\"\\]{{0,100}}){{0,4}}"
-    rf"(?:{KEY_GAP}[A-Za-z0-9+/=]{{40,}})+"
-    rf"(?:(?:{KEY_GAP}[A-Za-z0-9+/=]{{1,39}}){{0,2}}{KEY_GAP}"
-    r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)?"
-    r"|(?<![\w-])(?:"
+    r"(?<![\w-])(?:"
     r"(?:AKIA|ASIA)[0-9A-Z]{16}"
     r"|gh[pousr]_[A-Za-z0-9]{36,}"
     r"|github_pat_[A-Za-z0-9_]{50,}"
@@ -30,7 +35,7 @@ KNOWN_FORMATS = re.compile(
     r"|npm_[A-Za-z0-9]{36}"
     r"|pypi-[\w-]{50,}"
     r"|[rs]k_live_[A-Za-z0-9]{16,}"
-    r"|sk-(?=[\w-]*\d)(?=[\w-]*[A-Z])[\w-]{20,}"
+    r"|sk-(?=[\w-]*\d)(?:(?=[\w-]*[A-Z])[\w-]{20,}|(?:[a-z0-9]{1,10}-){0,3}[a-z0-9]{24,})"
     r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}"
     r")"
 )
@@ -56,10 +61,10 @@ SETTING_NAMES = frozenset(
     + ("seconds", "size", "timeout", "ttl", "type", "uri", "url", "validators")
 )
 QUOTED_VALUE = re.compile(
-    r"(?<![\w.-])([\w.-]{1,100})[\"']?[ \t]*[:=][ \t]*(?:\"([^\"\n]+)\"|'([^'\n]+)')"
+    r"(?<![\w.-])([\w.-]{1,100})[\"']?[ \t]*[:=][ \t]*(?:\"((?:[^\"\\\n]|\\.)+)\"|'([^'\n]+)')"
 )
-ENV_LINE = re.compile(r"(?:#\s*)?(?:export\s+|set\s+)?([^=\s\"']{1,200})\s*=\s*([^\s\"'].*)")
-YAML_LINE = re.compile(r"(?:-\s+)?([^:#\s\"']{1,200}):\s+([^\s\"'].*)")
+ENV_LINE = re.compile(r"(?:[#-]\s*)?(?:export\s+|set\s+)?([^=\s\"']{1,200})\s*=\s*([^\s\"'].*)")
+YAML_LINE = re.compile(r"(?:-\s+)?([^:#\s\"']{1,200})\s*:\s+([^\s\"'].*)")
 NETRC_PASSWORD = re.compile(r"(?:^|\s)password\s+(\S+)")
 URL_PASSWORD = re.compile(r"://[^/\s:@]{0,200}:([^@\s/]+)@")
 NOT_A_SECRET = re.compile(
@@ -68,6 +73,47 @@ NOT_A_SECRET = re.compile(
     r"|[a-z0-9_.~-]*(?:/[a-z0-9_.-]+)+/?"
     r"|[A-Za-z_]+(?:\.[A-Za-z_]+){2,}"
 )
+
+
+def _key_end(text: str, position: int) -> int | None:
+    """Find where the private key after a BEGIN marker ends, if there is a key at all.
+
+    Code often names the two markers, so only real key lines between them count.
+    """
+    end = None
+    while position < len(text):
+        limit = position + MAX_KEY_LINE
+        line_break = LINE_BREAK.search(text, position, limit)
+        stop = line_break.start() if line_break else min(limit, len(text))
+        line = text[position:stop]
+        if KEY_BEGIN.search(line):
+            break
+        marker = KEY_END.search(line)
+        if marker:
+            has_key = end is not None or KEY_RUN.search(line[: marker.start()])
+            return position + marker.end() if has_key else None
+        line = line.replace("\\r", "").rstrip("\r")
+        place = GREP_PLACE.match(line)
+        forms = [line, line[place.end() :]] if place else [line]
+        if any(KEY_LINE.fullmatch(form) for form in forms):
+            end = stop
+        elif not any(KEY_FILLER.fullmatch(form) for form in forms):
+            break
+        if line_break is None:
+            break
+        position = line_break.end()
+    return end
+
+
+def _hide_private_keys(text: str) -> str:
+    parts = []
+    done = 0
+    for begin in KEY_BEGIN.finditer(text):
+        end = _key_end(text, begin.end()) if begin.start() >= done else None
+        if end is not None:
+            parts += [text[done : begin.start()], HIDDEN]
+            done = end
+    return "".join(parts) + text[done:]
 
 
 class Redactor:
@@ -85,7 +131,7 @@ class Redactor:
     def __call__(self, text: str) -> str:
         if self._values is not None:
             text = self._values.sub(HIDDEN, text)
-        return KNOWN_FORMATS.sub(HIDDEN, text)
+        return KNOWN_FORMATS.sub(HIDDEN, _hide_private_keys(text))
 
     def hide_in(self, value: Any) -> Any:
         if isinstance(value, str):
@@ -99,7 +145,7 @@ class Redactor:
 
 def _is_secret_name(name: str) -> bool:
     words = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
-    parts = [part for part in re.split(r"[\W_]+", words) if part]
+    parts = [part.rstrip("0123456789") for part in re.split(r"[\W_]+", words) if part]
     if not parts or parts[-1] in SETTING_NAMES or "public" in parts:
         return False
     return parts[-1] == "auth" or any(part.endswith(SECRET_NAMES) for part in parts)
@@ -113,7 +159,10 @@ def _looks_secret(value: str) -> bool:
 
 def _named_values(text: str) -> Iterator[tuple[str, str]]:
     for match in QUOTED_VALUE.finditer(text):
-        yield match[1], match[2] or match[3]
+        value = match[2] or match[3]
+        yield match[1], value
+        if "\\" in value:
+            yield match[1], re.sub(r"\\(.)", r"\1", value)
     for line in text.splitlines():
         found = ENV_LINE.match(line.strip()) or YAML_LINE.match(line.strip())
         if found:

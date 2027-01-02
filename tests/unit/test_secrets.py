@@ -32,6 +32,8 @@ KEY_BODY = ("MIIEmadeUpKeyBody+/A" * 3 + "abcd\n") * 3 + "lastLine12==\n"
         "pypi-" + "d4" * 30,
         "sk_live_" + "e5" * 10,
         "sk-proj-" + "F6" * 12,
+        "sk-" + "f6" * 16,
+        "sk-or-v1-" + "f6" * 32,
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.c2lnbmF0dXJl",
         f"-----BEGIN RSA PRIVATE KEY-----\n{KEY_BODY}-----END RSA PRIVATE KEY-----",
         f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n{KEY_BODY}=aB3d\n"
@@ -50,6 +52,8 @@ def test_known_formats_are_hidden(secret: str) -> None:
     [
         "task-list-of-things-to-do-1234",
         "sk-learn-based-pipeline-helper",
+        "MARKERS = ('-----BEGIN PRIVATE KEY-----', '-----END PRIVATE KEY-----')",
+        "sk-learn-model-selection-v2-utils",
         "assert header == '-----BEGIN CERTIFICATE-----'",
         "commit 18d3fcf0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4",
         "def test_key_is_read(token): ...",
@@ -64,6 +68,30 @@ def test_a_key_without_its_end_is_hidden(numbered: bool) -> None:
     lines = f"-----BEGIN PRIVATE KEY-----\n{KEY_BODY}".splitlines()[:-1]
     text = "\n".join(f"{n:>5}  {line}" for n, line in enumerate(lines, 1) if numbered or line)
     assert "MIIE" not in Redactor()(text)
+
+
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("tests/test-tls 2.py:{}: ", ""),
+        ("test_tls.py-{}-", ""),
+        ("test_tls.py:", ""),
+        ('    b"', '\\n"'),
+        ("test_tls.py:{}:     '", "\\n'"),
+    ],
+)
+def test_a_key_is_hidden_when_each_line_has_a_prefix(
+    before: str, after: str, ended: bool
+) -> None:
+    for header in ("", "Proc-Type: 4,ENCRYPTED\n"):
+        key = f"-----BEGIN PRIVATE KEY-----\n{header}{KEY_BODY}-----END PRIVATE KEY-----"
+        lines = key.splitlines() if ended else key.splitlines()[:-2]
+        text = "\n".join(before.format(n) + line + after for n, line in enumerate(lines, 1))
+        hidden = Redactor()(f"{text}\nnext = 1")
+        assert "MIIE" not in hidden
+        assert hidden.endswith("next = 1")
+        assert ("lastLine" not in hidden) or not ended
 
 
 def test_key_markers_in_code_hide_nothing() -> None:
@@ -85,6 +113,10 @@ def test_key_markers_in_code_hide_nothing() -> None:
         ("DB_PASS=Value-1234\nSMTP_PW = Value-5678 # old", {"Value-1234", "Value-5678"}),
         ("PASSWORD=correct horse Battery 9", {"correct horse Battery 9"}),
         ("#OLD_TOKEN=Value-1234", {"Value-1234"}),
+        ("DB_PASSWORD2=Value-1234\npassword1 : Value-5678", {"Value-1234", "Value-5678"}),
+        ("environment:\n  - DB_PASSWORD=Value-1234", {"Value-1234"}),
+        (r'{"password": "a\"Value-1"}', {r'a\"Value-1', 'a"Value-1'}),
+        ("PASSWORD=Configuration", set()),
         ('{"auths": {"r": {"auth": "dXNlcjpwYXNz"}}}', {"dXNlcjpwYXNz"}),
         ("clientSecret: 'camel-Value-1'", {"camel-Value-1"}),
         ("DATABASE_URL=postgres://me:url-Pass-1@db/x", {"url-Pass-1"}),
@@ -153,6 +185,7 @@ def test_only_ordinary_files_are_read(tmp_path: Path) -> None:
     (source / ".env").symlink_to(outside)
     os.mkfifo(source / "secrets")
     (source / "big.key").write_text("TOKEN=large-Value-1\n" + "x" * 1_000_001)
+    (source / ".aws" / "helper.py").write_text("token = 'source-Value-1'")
     names = [".aws", ".env", "secrets", "big.key", "gone"]
     assert read_secret_values(source, names) == {"folder-Value-1"}
 
@@ -160,9 +193,11 @@ def test_only_ordinary_files_are_read(tmp_path: Path) -> None:
 def test_hiding_is_fast_on_large_text() -> None:
     texts = [
         *("key" * 100_000, "key=" * 75_000, "key:" * 75_000, "a://" * 75_000, "eyJ" * 100_000),
-        *("-----BEGIN PRIVATE KEY-----" * 2_000, "a" * 300_000, "sk-" + "a" * 300_000),
+        *("-----BEGIN PRIVATE KEY-----" * 10_000, "a" * 300_000, "sk-" + "a" * 300_000),
         "-----BEGIN PRIVATE KEY-----" + ("a" * 39 + "\n") * 7_000,
         "-----BEGIN PRIVATE KEY-----" + ("a" * 64 + "\n") * 4_000,
+        ("-----BEGIN PRIVATE KEY-----" + "\n1:1:" * 60) * 800,
+        ("-----BEGIN PRIVATE KEY-----" + "\nA: b" * 9) * 800,
     ]
     start = time.perf_counter()
     for text in texts:
