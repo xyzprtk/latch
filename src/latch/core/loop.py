@@ -59,7 +59,7 @@ from latch.models.base import (
     UsageReported,
 )
 from latch.models.pricing import calculate_cost_usd
-from latch.permissions.policy import PermissionPolicy
+from latch.permissions.policy import PermissionDecision, PermissionPolicy
 from latch.sandbox.base import Sandbox, SandboxInfraError
 from latch.tools.base import SessionToolState, ToolContext, ToolResult
 from latch.tools.registry import ToolCallError, ToolRegistry
@@ -371,6 +371,7 @@ async def run_loop(
     pending_error: UsageLimitError | None = None
     cost_incomplete = False
     empty_replies = 0
+    human_wait_s = 0.0
 
     existing_events = log.events() if resume else []
     if existing_events:
@@ -793,16 +794,36 @@ async def run_loop(
             except ToolCallError as exc:
                 tool_result = ToolResult(content=str(exc), is_error=True)
             else:
-                decision = policy.authorize(call.name, args.model_dump())
-                log.emit(
-                    PermissionDecisionEvent,
-                    tool_call_id=call.id,
-                    tool_name=call.name,
-                    rule=decision.rule,
-                    outcome=decision.outcome,
-                )
+                decision: PermissionDecision | None = None
+                asked_at = clock() if policy.interactive else 0.0
+                try:
+                    decision = await policy.authorize(call.name, args.model_dump())
+                except asyncio.CancelledError:
+                    log.emit(
+                        ErrorEvent,
+                        kind="cancelled",
+                        message="Cancelled while waiting for permission",
+                        retried=False,
+                    )
+                    stop_reason = "cancelled"
+                    cancelled_stop = True
+                if policy.interactive:
+                    waited_s = clock() - asked_at
+                    human_wait_s += waited_s
+                    budget.started_at += waited_s
+                    tool_started_at += waited_s
+                if decision is not None:
+                    log.emit(
+                        PermissionDecisionEvent,
+                        tool_call_id=call.id,
+                        tool_name=call.name,
+                        rule=decision.rule,
+                        outcome=decision.outcome,
+                    )
                 blocked: str | None = None
-                if decision.outcome == "deny":
+                if decision is None:
+                    blocked = "Interrupted: the user cancelled before this tool ran."
+                elif decision.outcome == "deny":
                     blocked = (
                         f"Permission denied for tool {call.name!r} by rule {decision.rule}."
                     )
@@ -901,11 +922,22 @@ async def run_loop(
                 and not cancelled_stop
                 and not timed_out_stop
             ):
-                new_workspace_hash = await sandbox.state_hash()
+                try:
+                    new_workspace_hash = await sandbox.state_hash()
+                except asyncio.CancelledError:
+                    log.emit(
+                        ErrorEvent,
+                        kind="cancelled",
+                        message="Cancelled after tool execution",
+                        retried=False,
+                    )
+                    stop_reason = "cancelled"
+                    cancelled_stop = True
+                    new_workspace_hash = current_workspace_hash
                 if new_workspace_hash != current_workspace_hash:
                     current_workspace_hash = new_workspace_hash
                     failure_window.clear()
-                if _tool_result_failed(tool_result):
+                if not cancelled_stop and _tool_result_failed(tool_result):
                     result_digest = hashlib.sha256(
                         tool_result.content.encode("utf-8")
                     ).hexdigest()
@@ -985,7 +1017,7 @@ async def run_loop(
             break
 
     duration_ms = int(max(0.0, (clock() - started_at) * 1000))
-    provider_wait_s = budget.started_at - started_at
+    provider_wait_s = max(0.0, budget.started_at - started_at - human_wait_s)
     log.emit(
         SessionFinishedEvent,
         stop_reason=stop_reason,
