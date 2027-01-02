@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from latch.sandbox.base import SandboxInfraError
+from latch_bench import quality as quality_module
 from latch_bench.grader import VariantRun
 from latch_bench.quality import (
     QualityError,
@@ -385,6 +387,43 @@ def _default_responder(workspace_name: str, patch_name: str | None) -> VariantRu
     if patch_name == "q1.patch":
         return _variant({"T::a": "failed", "T::b": "passed"})
     return _variant({"T::a": "passed", "T::b": "passed"})
+
+
+class _FlakyDockerGrader:
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.calls = 0
+
+    async def run_variant(
+        self,
+        agent_workspace: Path,
+        *,
+        patches: list[Path] | None = None,
+        coverage: bool = False,
+        targets: list[str] | None = None,
+    ) -> VariantRun:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise SandboxInfraError("Command timed out: docker")
+        return _variant({"T::a": "failed" if patches else "passed"})
+
+
+async def test_score_suite_retries_slow_docker_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(quality_module, "VARIANT_RETRY_DELAY_S", 0.0)
+    task = _task(tmp_path, mutant_names=("q1.patch",))
+    workspace = _workspace(tmp_path, "ws")
+
+    recovering = _FlakyDockerGrader(failures=2)
+    score = await score_suite(task, workspace, grader=recovering)
+    assert score["strength"] == 1.0
+    assert recovering.calls == 4
+
+    broken = _FlakyDockerGrader(failures=3)
+    with pytest.raises(SandboxInfraError, match="timed out"):
+        await score_suite(task, workspace, grader=broken)
+    assert broken.calls == 3
 
 
 async def test_score_file_resumes_after_interruption_and_copies_other_records(

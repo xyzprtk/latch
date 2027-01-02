@@ -14,10 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypedDict
 
+from latch.sandbox.base import SandboxInfraError
 from latch_bench.grader import IGNORED_NAMES, Grader, VariantRun, apply_patch
 from latch_bench.mutate import generate_candidates, make_patch
 from latch_bench.runner import TrialRecord, load_records
 from latch_bench.task import QUALITY_FAMILIES, Task
+
+VARIANT_ATTEMPTS = 3
+VARIANT_RETRY_DELAY_S = 5.0
 
 
 class QualityError(RuntimeError):
@@ -329,16 +333,24 @@ async def score_suite(
     workspace = Path(workspace)
     active_grader = grader or Grader(task)
 
+    async def run_with_retries(patches: list[Path]) -> VariantRun:
+        for _attempt in range(VARIANT_ATTEMPTS - 1):
+            try:
+                return await active_grader.run_variant(
+                    workspace, patches=patches, coverage=False
+                )
+            except SandboxInfraError:
+                await asyncio.sleep(VARIANT_RETRY_DELAY_S)
+        return await active_grader.run_variant(
+            workspace, patches=patches, coverage=False
+        )
+
     async def run_variant(patch: Path | None = None) -> VariantRun:
         patches = [patch] if patch is not None else []
         if semaphore is None:
-            return await active_grader.run_variant(
-                workspace, patches=patches, coverage=False
-            )
+            return await run_with_retries(patches)
         async with semaphore:
-            return await active_grader.run_variant(
-                workspace, patches=patches, coverage=False
-            )
+            return await run_with_retries(patches)
 
     base = await run_variant()
     mutant_runs = await asyncio.gather(
