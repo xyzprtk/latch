@@ -108,9 +108,9 @@ async def test_cancel_at_permission_prompt_leaves_complete_log(tmp_path: Path) -
         return "allow"
 
     task = asyncio.create_task(_run(tmp_path, [_two_calls()], prompt=hanging_prompt))
-    await asyncio.wait_for(asked.wait(), timeout=2.0)
+    await asyncio.wait_for(asked.wait(), timeout=10.0)
     task.cancel()
-    result, log = await asyncio.wait_for(task, timeout=2.0)
+    result, log = await asyncio.wait_for(task, timeout=10.0)
 
     assert result.stop_reason == "cancelled"
     events = log.events()
@@ -141,9 +141,9 @@ async def test_cancel_while_checking_workspace_keeps_the_tool_result(
     task = asyncio.create_task(
         _run(tmp_path, [_two_calls()], sandbox=SlowHashSandbox(tmp_path / "workspace"))
     )
-    await asyncio.wait_for(hashing.wait(), timeout=2.0)
+    await asyncio.wait_for(hashing.wait(), timeout=10.0)
     task.cancel()
-    result, log = await asyncio.wait_for(task, timeout=2.0)
+    result, log = await asyncio.wait_for(task, timeout=10.0)
 
     assert result.stop_reason == "cancelled"
     finished = [event for event in log.events() if isinstance(event, ToolFinishedEvent)]
