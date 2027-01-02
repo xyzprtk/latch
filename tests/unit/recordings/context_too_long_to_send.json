@@ -1,0 +1,142 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [
+    {
+     "name": "act",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "write_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "run_tests",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    }
+   ],
+   "config": {
+    "setting": 1
+   },
+   "fingerprint": "8997732ff383b5d46eada5f1e29c94a156f957cadd34c9d4b68d8bf5e09b7324"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "error",
+   "kind": "context_overflow",
+   "message": "Estimated request exceeds the context window after context edits",
+   "retried": false
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "session_finished",
+   "stop_reason": "context_overflow",
+   "steps": 0,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "cost_usd": 0.0,
+   "duration_ms": 0,
+   "cost_incomplete": false,
+   "provider_wait_s": 0.0
+  }
+ ],
+ "requests": [],
+ "streamed": "",
+ "artifacts": {},
+ "result": {
+  "session_id": "recorded",
+  "stop_reason": "context_overflow",
+  "final_text": "",
+  "steps": 0,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cached_tokens": 0,
+  "cost_usd": 0.0,
+  "duration_ms": 0,
+  "cost_incomplete": false,
+  "provider_wait_s": 0.0,
+  "usage_limit": null
+ }
+}

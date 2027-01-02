@@ -1,0 +1,727 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [
+    {
+     "name": "act",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "write_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "run_tests",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    }
+   ],
+   "config": {
+    "setting": 1
+   },
+   "fingerprint": "8997732ff383b5d46eada5f1e29c94a156f957cadd34c9d4b68d8bf5e09b7324"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 2,
+   "estimated_input_tokens": 265,
+   "attempt": 1
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "Working.",
+   "reasoning_text": "Hm.",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "name": "edit_file",
+     "arguments": {
+      "do": "write"
+     },
+     "raw_arguments": "{\"do\": \"write\"}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "usage_estimated": false,
+   "cost_usd": 0.01,
+   "latency_ms": 0
+  },
+  {
+   "seq": 5,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c1",
+   "name": "edit_file",
+   "raw_arguments": "{\"do\": \"write\"}",
+   "arguments": {
+    "do": "write"
+   }
+  },
+  {
+   "seq": 6,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c1",
+   "tool_name": "edit_file",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 7,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c1",
+   "name": "edit_file",
+   "result": "Tests: write a.txt",
+   "duration_ms": 2000,
+   "is_error": false,
+   "truncated": false
+  },
+  {
+   "seq": 8,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 4,
+   "estimated_input_tokens": 289,
+   "attempt": 1
+  },
+  {
+   "seq": 9,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "Working.",
+   "reasoning_text": "Hm.",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "name": "run_tests",
+     "arguments": {
+      "do": "ok"
+     },
+     "raw_arguments": "{\"do\": \"ok\"}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "usage_estimated": false,
+   "cost_usd": 0.01,
+   "latency_ms": 0
+  },
+  {
+   "seq": 10,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c1",
+   "name": "run_tests",
+   "raw_arguments": "{\"do\": \"ok\"}",
+   "arguments": {
+    "do": "ok"
+   }
+  },
+  {
+   "seq": 11,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c1",
+   "tool_name": "run_tests",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 12,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c1",
+   "name": "run_tests",
+   "result": "Tests: ok a.txt",
+   "duration_ms": 2000,
+   "is_error": false,
+   "truncated": false
+  },
+  {
+   "seq": 13,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 6,
+   "estimated_input_tokens": 311,
+   "attempt": 1
+  },
+  {
+   "seq": 14,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "Working.",
+   "reasoning_text": "Hm.",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "name": "act",
+     "arguments": {
+      "do": "medium"
+     },
+     "raw_arguments": "{\"do\": \"medium\"}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "usage_estimated": false,
+   "cost_usd": 0.01,
+   "latency_ms": 0
+  },
+  {
+   "seq": 15,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c1",
+   "name": "act",
+   "raw_arguments": "{\"do\": \"medium\"}",
+   "arguments": {
+    "do": "medium"
+   }
+  },
+  {
+   "seq": 16,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c1",
+   "tool_name": "act",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 17,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c1",
+   "name": "act",
+   "result": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+   "duration_ms": 2000,
+   "is_error": false,
+   "truncated": false
+  },
+  {
+   "seq": 18,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 8,
+   "estimated_input_tokens": 1427,
+   "attempt": 1
+  },
+  {
+   "seq": 19,
+   "schema_version": 1,
+   "event_type": "error",
+   "kind": "context_length",
+   "message": "too long",
+   "retried": true
+  },
+  {
+   "seq": 20,
+   "schema_version": 1,
+   "event_type": "context_edited",
+   "action": "cleared",
+   "description": "Cleared 1 old tool result(s) from context",
+   "tokens_before": 1683,
+   "tokens_after": 599,
+   "summary": null,
+   "input_tokens": 0,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "cost_usd": 0.0,
+   "usage_estimated": false,
+   "cleared_tool_call_ids": [
+    "c1"
+   ],
+   "compacted_start_index": null,
+   "summary_message": null
+  },
+  {
+   "seq": 21,
+   "schema_version": 1,
+   "event_type": "error",
+   "kind": "compaction_failed",
+   "message": "Compaction summary did not reduce context; keeping cleared context",
+   "retried": false
+  },
+  {
+   "seq": 22,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 8,
+   "estimated_input_tokens": 343,
+   "attempt": 1
+  },
+  {
+   "seq": 23,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "All done.",
+   "reasoning_text": null,
+   "tool_calls": [],
+   "finish_reason": "stop",
+   "input_tokens": 343,
+   "output_tokens": 3,
+   "cached_tokens": 0,
+   "usage_estimated": true,
+   "cost_usd": 5.324999999999999e-05,
+   "latency_ms": 0
+  },
+  {
+   "seq": 24,
+   "schema_version": 1,
+   "event_type": "session_finished",
+   "stop_reason": "completed",
+   "steps": 4,
+   "input_tokens": 768,
+   "output_tokens": 3783,
+   "cached_tokens": 15,
+   "cost_usd": 0.032322,
+   "duration_ms": 12000,
+   "cost_incomplete": false,
+   "provider_wait_s": 0.0
+  }
+ ],
+ "requests": [
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "edit_file",
+       "arguments": {
+        "do": "write"
+       },
+       "raw_arguments": "{\"do\": \"write\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: write a.txt",
+     "is_error": false,
+     "truncated": false
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "edit_file",
+       "arguments": {
+        "do": "write"
+       },
+       "raw_arguments": "{\"do\": \"write\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: write a.txt",
+     "is_error": false,
+     "truncated": false
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "run_tests",
+       "arguments": {
+        "do": "ok"
+       },
+       "raw_arguments": "{\"do\": \"ok\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: ok a.txt",
+     "is_error": false,
+     "truncated": false
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "edit_file",
+       "arguments": {
+        "do": "write"
+       },
+       "raw_arguments": "{\"do\": \"write\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: write a.txt",
+     "is_error": false,
+     "truncated": false
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "run_tests",
+       "arguments": {
+        "do": "ok"
+       },
+       "raw_arguments": "{\"do\": \"ok\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: ok a.txt",
+     "is_error": false,
+     "truncated": false
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "act",
+       "arguments": {
+        "do": "medium"
+       },
+       "raw_arguments": "{\"do\": \"medium\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+     "is_error": false,
+     "truncated": false
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You compact a coding agent conversation into a short summary. Preserve the goal, key facts discovered, decisions made, files changed, tests run and their outcomes, errors still unresolved, and the next useful step. List the files changed and tests run explicitly. Be concise and factual."
+    },
+    {
+     "role": "user",
+     "content": "assistant: Working.\n[tool calls: edit_file({\"do\": \"write\"})]\n\ntool (c1): Tests: write a.txt\n\nassistant: Working.\n[tool calls: run_tests({\"do\": \"ok\"})]\n\ntool (c1): Tests: ok a.txt"
+    }
+   ],
+   "tools": [],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "edit_file",
+       "arguments": {
+        "do": "write"
+       },
+       "raw_arguments": "{\"do\": \"write\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: write a.txt",
+     "is_error": false,
+     "truncated": false
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "run_tests",
+       "arguments": {
+        "do": "ok"
+       },
+       "raw_arguments": "{\"do\": \"ok\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tests: ok a.txt",
+     "is_error": false,
+     "truncated": false
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "act",
+       "arguments": {
+        "do": "medium"
+       },
+       "raw_arguments": "{\"do\": \"medium\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "[tool result cleared: 4000 characters; tool_call_id=c1]",
+     "is_error": false,
+     "truncated": false
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  }
+ ],
+ "streamed": "Working.Working.Working.All done.",
+ "artifacts": {},
+ "result": {
+  "session_id": "recorded",
+  "stop_reason": "completed",
+  "final_text": "All done.",
+  "steps": 4,
+  "input_tokens": 768,
+  "output_tokens": 3783,
+  "cached_tokens": 15,
+  "cost_usd": 0.032322,
+  "duration_ms": 12000,
+  "cost_incomplete": false,
+  "provider_wait_s": 0.0,
+  "usage_limit": null
+ }
+}

@@ -1,0 +1,105 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [],
+   "config": {},
+   "fingerprint": "earlier"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": null,
+   "reasoning_text": null,
+   "tool_calls": [
+    {
+     "id": "e1",
+     "name": "edit_file",
+     "arguments": {
+      "path": "b.txt"
+     },
+     "raw_arguments": "{\"path\": \"b.txt\"}"
+    },
+    {
+     "id": "e2",
+     "name": "run_tests",
+     "arguments": {},
+     "raw_arguments": "{}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 50,
+   "output_tokens": 5,
+   "cached_tokens": 0,
+   "usage_estimated": false,
+   "cost_usd": 0.02,
+   "latency_ms": 0
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "context_edited",
+   "action": "cleared",
+   "description": "nothing to clear",
+   "tokens_before": 9,
+   "tokens_after": 9,
+   "summary": null,
+   "input_tokens": 7,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "cost_usd": 0.03,
+   "usage_estimated": false,
+   "cleared_tool_call_ids": [],
+   "compacted_start_index": null,
+   "summary_message": null
+  },
+  {
+   "seq": 5,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "e1",
+   "name": "edit_file",
+   "raw_arguments": "{\"path\": \"b.txt\"}",
+   "arguments": null
+  },
+  {
+   "seq": 6,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "e1",
+   "name": "edit_file",
+   "result": "Interrupted: the process stopped before this tool returned.",
+   "duration_ms": 0,
+   "is_error": true,
+   "truncated": false
+  },
+  {
+   "seq": 7,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "e2",
+   "name": "run_tests",
+   "result": "Interrupted: the process stopped before this tool returned.",
+   "duration_ms": 0,
+   "is_error": true,
+   "truncated": false
+  }
+ ],
+ "requests": [],
+ "streamed": "",
+ "artifacts": {},
+ "result": {
+  "raised": "ValueError: new_user_message requires non-empty user_task"
+ }
+}

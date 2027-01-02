@@ -1,0 +1,536 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [
+    {
+     "name": "act",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "write_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "run_tests",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    }
+   ],
+   "config": {
+    "setting": 1
+   },
+   "fingerprint": "8997732ff383b5d46eada5f1e29c94a156f957cadd34c9d4b68d8bf5e09b7324"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 2,
+   "estimated_input_tokens": 265,
+   "attempt": 1
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "Working.",
+   "reasoning_text": "Hm.",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "name": "act",
+     "arguments": {
+      "do": "raise"
+     },
+     "raw_arguments": "{\"do\": \"raise\"}"
+    },
+    {
+     "id": "c2",
+     "name": "missing",
+     "arguments": {
+      "do": "ok"
+     },
+     "raw_arguments": "{\"do\": \"ok\"}"
+    },
+    {
+     "id": "c3",
+     "name": "act",
+     "arguments": {
+      "do": "fail"
+     },
+     "raw_arguments": "{\"do\": \"fail\"}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "usage_estimated": false,
+   "cost_usd": 0.01,
+   "latency_ms": 0
+  },
+  {
+   "seq": 5,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c1",
+   "name": "act",
+   "raw_arguments": "{\"do\": \"raise\"}",
+   "arguments": {
+    "do": "raise"
+   }
+  },
+  {
+   "seq": 6,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c1",
+   "tool_name": "act",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 7,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c1",
+   "name": "act",
+   "result": "Tool 'act' failed: RuntimeError: boom",
+   "duration_ms": 2000,
+   "is_error": true,
+   "truncated": false
+  },
+  {
+   "seq": 8,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c2",
+   "name": "missing",
+   "raw_arguments": "{\"do\": \"ok\"}",
+   "arguments": {
+    "do": "ok"
+   }
+  },
+  {
+   "seq": 9,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c2",
+   "name": "missing",
+   "result": "Unknown tool 'missing'. Available tools: act, write_file, edit_file, run_tests.",
+   "duration_ms": 0,
+   "is_error": true,
+   "truncated": false
+  },
+  {
+   "seq": 10,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c3",
+   "name": "act",
+   "raw_arguments": "{\"do\": \"fail\"}",
+   "arguments": {
+    "do": "fail"
+   }
+  },
+  {
+   "seq": 11,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c3",
+   "tool_name": "act",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 12,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c3",
+   "name": "act",
+   "result": "exit_code: 1\nno luck",
+   "duration_ms": 2000,
+   "is_error": false,
+   "truncated": false
+  },
+  {
+   "seq": 13,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 6,
+   "estimated_input_tokens": 339,
+   "attempt": 1
+  },
+  {
+   "seq": 14,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": null,
+   "reasoning_text": null,
+   "tool_calls": [
+    {
+     "id": "call_1",
+     "name": "act",
+     "arguments": null,
+     "raw_arguments": "{\"do\": \"o"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 339,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "usage_estimated": true,
+   "cost_usd": 5.085e-05,
+   "latency_ms": 0
+  },
+  {
+   "seq": 15,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "call_1",
+   "name": "act",
+   "raw_arguments": "{\"do\": \"o",
+   "arguments": null
+  },
+  {
+   "seq": 16,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "call_1",
+   "name": "act",
+   "result": "Tool 'act': Invalid JSON arguments: Unterminated string starting at. Raw arguments: '{\"do\": \"o'",
+   "duration_ms": 0,
+   "is_error": true,
+   "truncated": false
+  },
+  {
+   "seq": 17,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 8,
+   "estimated_input_tokens": 379,
+   "attempt": 1
+  },
+  {
+   "seq": 18,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "All done.",
+   "reasoning_text": null,
+   "tool_calls": [],
+   "finish_reason": "stop",
+   "input_tokens": 379,
+   "output_tokens": 3,
+   "cached_tokens": 0,
+   "usage_estimated": true,
+   "cost_usd": 5.8649999999999996e-05,
+   "latency_ms": 0
+  },
+  {
+   "seq": 19,
+   "schema_version": 1,
+   "event_type": "session_finished",
+   "stop_reason": "completed",
+   "steps": 3,
+   "input_tokens": 818,
+   "output_tokens": 13,
+   "cached_tokens": 5,
+   "cost_usd": 0.0101095,
+   "duration_ms": 7000,
+   "cost_incomplete": false,
+   "provider_wait_s": 0.0
+  }
+ ],
+ "requests": [
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "act",
+       "arguments": {
+        "do": "raise"
+       },
+       "raw_arguments": "{\"do\": \"raise\"}"
+      },
+      {
+       "id": "c2",
+       "name": "missing",
+       "arguments": {
+        "do": "ok"
+       },
+       "raw_arguments": "{\"do\": \"ok\"}"
+      },
+      {
+       "id": "c3",
+       "name": "act",
+       "arguments": {
+        "do": "fail"
+       },
+       "raw_arguments": "{\"do\": \"fail\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tool 'act' failed: RuntimeError: boom",
+     "is_error": true,
+     "truncated": false
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c2",
+     "content": "Unknown tool 'missing'. Available tools: act, write_file, edit_file, run_tests.",
+     "is_error": true,
+     "truncated": false
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c3",
+     "content": "exit_code: 1\nno luck",
+     "is_error": false,
+     "truncated": false
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "act",
+       "arguments": {
+        "do": "raise"
+       },
+       "raw_arguments": "{\"do\": \"raise\"}"
+      },
+      {
+       "id": "c2",
+       "name": "missing",
+       "arguments": {
+        "do": "ok"
+       },
+       "raw_arguments": "{\"do\": \"ok\"}"
+      },
+      {
+       "id": "c3",
+       "name": "act",
+       "arguments": {
+        "do": "fail"
+       },
+       "raw_arguments": "{\"do\": \"fail\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "Tool 'act' failed: RuntimeError: boom",
+     "is_error": true,
+     "truncated": false
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c2",
+     "content": "Unknown tool 'missing'. Available tools: act, write_file, edit_file, run_tests.",
+     "is_error": true,
+     "truncated": false
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c3",
+     "content": "exit_code: 1\nno luck",
+     "is_error": false,
+     "truncated": false
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "reasoning_text": null,
+     "tool_calls": [
+      {
+       "id": "call_1",
+       "name": "act",
+       "arguments": null,
+       "raw_arguments": "{\"do\": \"o"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_1",
+     "content": "Tool 'act': Invalid JSON arguments: Unterminated string starting at. Raw arguments: '{\"do\": \"o'",
+     "is_error": true,
+     "truncated": false
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  }
+ ],
+ "streamed": "Working.All done.",
+ "artifacts": {},
+ "result": {
+  "session_id": "recorded",
+  "stop_reason": "completed",
+  "final_text": "All done.",
+  "steps": 3,
+  "input_tokens": 818,
+  "output_tokens": 13,
+  "cached_tokens": 5,
+  "cost_usd": 0.0101095,
+  "duration_ms": 7000,
+  "cost_incomplete": false,
+  "provider_wait_s": 0.0,
+  "usage_limit": null
+ }
+}

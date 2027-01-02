@@ -1,0 +1,254 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [
+    {
+     "name": "act",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "write_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "run_tests",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    }
+   ],
+   "config": {
+    "setting": 1
+   },
+   "fingerprint": "8997732ff383b5d46eada5f1e29c94a156f957cadd34c9d4b68d8bf5e09b7324"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 2,
+   "estimated_input_tokens": 265,
+   "attempt": 1
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": null,
+   "reasoning_text": null,
+   "tool_calls": [],
+   "finish_reason": "stop",
+   "input_tokens": 265,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "usage_estimated": true,
+   "cost_usd": 3.975e-05,
+   "latency_ms": 0
+  },
+  {
+   "seq": 5,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "Your previous reply was empty. Please continue the task.",
+   "origin": "harness"
+  },
+  {
+   "seq": 6,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 4,
+   "estimated_input_tokens": 289,
+   "attempt": 1
+  },
+  {
+   "seq": 7,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": null,
+   "reasoning_text": null,
+   "tool_calls": [],
+   "finish_reason": "stop",
+   "input_tokens": 289,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "usage_estimated": true,
+   "cost_usd": 4.335e-05,
+   "latency_ms": 0
+  },
+  {
+   "seq": 8,
+   "schema_version": 1,
+   "event_type": "error",
+   "kind": "empty_reply",
+   "message": "Model returned an empty reply twice",
+   "retried": false
+  },
+  {
+   "seq": 9,
+   "schema_version": 1,
+   "event_type": "session_finished",
+   "stop_reason": "model_error",
+   "steps": 2,
+   "input_tokens": 554,
+   "output_tokens": 0,
+   "cached_tokens": 0,
+   "cost_usd": 8.31e-05,
+   "duration_ms": 2000,
+   "cost_incomplete": false,
+   "provider_wait_s": 0.0
+  }
+ ],
+ "requests": [
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "reasoning_text": null,
+     "tool_calls": []
+    },
+    {
+     "role": "user",
+     "content": "Your previous reply was empty. Please continue the task."
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  }
+ ],
+ "streamed": "",
+ "artifacts": {},
+ "result": {
+  "session_id": "recorded",
+  "stop_reason": "model_error",
+  "final_text": "",
+  "steps": 2,
+  "input_tokens": 554,
+  "output_tokens": 0,
+  "cached_tokens": 0,
+  "cost_usd": 8.31e-05,
+  "duration_ms": 2000,
+  "cost_incomplete": false,
+  "provider_wait_s": 0.0,
+  "usage_limit": null
+ }
+}
