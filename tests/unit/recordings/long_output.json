@@ -1,0 +1,293 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [
+    {
+     "name": "act",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "write_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "run_tests",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    }
+   ],
+   "config": {
+    "setting": 1
+   },
+   "fingerprint": "8997732ff383b5d46eada5f1e29c94a156f957cadd34c9d4b68d8bf5e09b7324"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 2,
+   "estimated_input_tokens": 265,
+   "attempt": 1
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "Working.",
+   "reasoning_text": "Hm.",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "name": "act",
+     "arguments": {
+      "do": "long"
+     },
+     "raw_arguments": "{\"do\": \"long\"}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "usage_estimated": false,
+   "cost_usd": 0.01,
+   "latency_ms": 0
+  },
+  {
+   "seq": 5,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c1",
+   "name": "act",
+   "raw_arguments": "{\"do\": \"long\"}",
+   "arguments": {
+    "do": "long"
+   }
+  },
+  {
+   "seq": 6,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c1",
+   "tool_name": "act",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 7,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c1",
+   "name": "act",
+   "result": "row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8\nrow 9\nrow 10\nrow 11\nrow 12\nrow 13\nrow 14\nrow 15\nrow 16\nrow 17\nrow 18\nrow 19\nrow 20\nrow 21\nrow 22\nrow 23\nrow 24\nrow 25\nrow 26\nrow 27\nrow 28\nrow 29\nrow 30\nrow 31\nrow 32\nrow 33\nrow 34\nrow 35\nrow 36\nrow 37\nrow 38\nrow 39\nrow 40\nrow 41\nrow 42\nrow 43\nrow 44\nrow 45\nrow 46\nrow 47\nrow 48\nrow 49\nrow 50\nrow 51\nrow 52\nrow 53\nrow 54\nrow 55\nrow 56\nrow 57\nrow 58\nrow 59\nrow 60\nrow 61\nrow 62\nrow 63\nrow 64\nrow 65\nrow 66\nrow 67\nrow 68\nrow 69\nrow 70\nrow 71\nrow 72\nrow 73\nrow 74\nrow 75\nrow 76\nrow 77\nrow 78\nrow 79\nrow 80\nrow 81\nrow 82\nrow 83\nrow 84\nrow 85\nrow 86\nrow 87\nrow 88\nrow 89\nrow 90\nrow 91\nrow 92\nrow 93\nrow 94\nrow 95\nrow 96\nrow 97\nrow 98\nrow 99\n... [8800 lines omitted. Full output saved at /artifacts/tool-c1.txt] ...\nrow 8900\nrow 8901\nrow 8902\nrow 8903\nrow 8904\nrow 8905\nrow 8906\nrow 8907\nrow 8908\nrow 8909\nrow 8910\nrow 8911\nrow 8912\nrow 8913\nrow 8914\nrow 8915\nrow 8916\nrow 8917\nrow 8918\nrow 8919\nrow 8920\nrow 8921\nrow 8922\nrow 8923\nrow 8924\nrow 8925\nrow 8926\nrow 8927\nrow 8928\nrow 8929\nrow 8930\nrow 8931\nrow 8932\nrow 8933\nrow 8934\nrow 8935\nrow 8936\nrow 8937\nrow 8938\nrow 8939\nrow 8940\nrow 8941\nrow 8942\nrow 8943\nrow 8944\nrow 8945\nrow 8946\nrow 8947\nrow 8948\nrow 8949\nrow 8950\nrow 8951\nrow 8952\nrow 8953\nrow 8954\nrow 8955\nrow 8956\nrow 8957\nrow 8958\nrow 8959\nrow 8960\nrow 8961\nrow 8962\nrow 8963\nrow 8964\nrow 8965\nrow 8966\nrow 8967\nrow 8968\nrow 8969\nrow 8970\nrow 8971\nrow 8972\nrow 8973\nrow 8974\nrow 8975\nrow 8976\nrow 8977\nrow 8978\nrow 8979\nrow 8980\nrow 8981\nrow 8982\nrow 8983\nrow 8984\nrow 8985\nrow 8986\nrow 8987\nrow 8988\nrow 8989\nrow 8990\nrow 8991\nrow 8992\nrow 8993\nrow 8994\nrow 8995\nrow 8996\nrow 8997\nrow 8998\nrow 8999",
+   "duration_ms": 2000,
+   "is_error": false,
+   "truncated": true
+  },
+  {
+   "seq": 8,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 4,
+   "estimated_input_tokens": 739,
+   "attempt": 1
+  },
+  {
+   "seq": 9,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "All done.",
+   "reasoning_text": null,
+   "tool_calls": [],
+   "finish_reason": "stop",
+   "input_tokens": 739,
+   "output_tokens": 3,
+   "cached_tokens": 0,
+   "usage_estimated": true,
+   "cost_usd": 0.00011264999999999999,
+   "latency_ms": 0
+  },
+  {
+   "seq": 10,
+   "schema_version": 1,
+   "event_type": "session_finished",
+   "stop_reason": "completed",
+   "steps": 2,
+   "input_tokens": 839,
+   "output_tokens": 13,
+   "cached_tokens": 5,
+   "cost_usd": 0.01011265,
+   "duration_ms": 4000,
+   "cost_incomplete": false,
+   "provider_wait_s": 0.0
+  }
+ ],
+ "requests": [
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  },
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    },
+    {
+     "role": "assistant",
+     "content": "Working.",
+     "reasoning_text": "Hm.",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "name": "act",
+       "arguments": {
+        "do": "long"
+       },
+       "raw_arguments": "{\"do\": \"long\"}"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "row 0\nrow 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\nrow 7\nrow 8\nrow 9\nrow 10\nrow 11\nrow 12\nrow 13\nrow 14\nrow 15\nrow 16\nrow 17\nrow 18\nrow 19\nrow 20\nrow 21\nrow 22\nrow 23\nrow 24\nrow 25\nrow 26\nrow 27\nrow 28\nrow 29\nrow 30\nrow 31\nrow 32\nrow 33\nrow 34\nrow 35\nrow 36\nrow 37\nrow 38\nrow 39\nrow 40\nrow 41\nrow 42\nrow 43\nrow 44\nrow 45\nrow 46\nrow 47\nrow 48\nrow 49\nrow 50\nrow 51\nrow 52\nrow 53\nrow 54\nrow 55\nrow 56\nrow 57\nrow 58\nrow 59\nrow 60\nrow 61\nrow 62\nrow 63\nrow 64\nrow 65\nrow 66\nrow 67\nrow 68\nrow 69\nrow 70\nrow 71\nrow 72\nrow 73\nrow 74\nrow 75\nrow 76\nrow 77\nrow 78\nrow 79\nrow 80\nrow 81\nrow 82\nrow 83\nrow 84\nrow 85\nrow 86\nrow 87\nrow 88\nrow 89\nrow 90\nrow 91\nrow 92\nrow 93\nrow 94\nrow 95\nrow 96\nrow 97\nrow 98\nrow 99\n... [8800 lines omitted. Full output saved at /artifacts/tool-c1.txt] ...\nrow 8900\nrow 8901\nrow 8902\nrow 8903\nrow 8904\nrow 8905\nrow 8906\nrow 8907\nrow 8908\nrow 8909\nrow 8910\nrow 8911\nrow 8912\nrow 8913\nrow 8914\nrow 8915\nrow 8916\nrow 8917\nrow 8918\nrow 8919\nrow 8920\nrow 8921\nrow 8922\nrow 8923\nrow 8924\nrow 8925\nrow 8926\nrow 8927\nrow 8928\nrow 8929\nrow 8930\nrow 8931\nrow 8932\nrow 8933\nrow 8934\nrow 8935\nrow 8936\nrow 8937\nrow 8938\nrow 8939\nrow 8940\nrow 8941\nrow 8942\nrow 8943\nrow 8944\nrow 8945\nrow 8946\nrow 8947\nrow 8948\nrow 8949\nrow 8950\nrow 8951\nrow 8952\nrow 8953\nrow 8954\nrow 8955\nrow 8956\nrow 8957\nrow 8958\nrow 8959\nrow 8960\nrow 8961\nrow 8962\nrow 8963\nrow 8964\nrow 8965\nrow 8966\nrow 8967\nrow 8968\nrow 8969\nrow 8970\nrow 8971\nrow 8972\nrow 8973\nrow 8974\nrow 8975\nrow 8976\nrow 8977\nrow 8978\nrow 8979\nrow 8980\nrow 8981\nrow 8982\nrow 8983\nrow 8984\nrow 8985\nrow 8986\nrow 8987\nrow 8988\nrow 8989\nrow 8990\nrow 8991\nrow 8992\nrow 8993\nrow 8994\nrow 8995\nrow 8996\nrow 8997\nrow 8998\nrow 8999",
+     "is_error": false,
+     "truncated": true
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  }
+ ],
+ "streamed": "Working.All done.",
+ "artifacts": {
+  "tool-c1.txt": 79889
+ },
+ "result": {
+  "session_id": "recorded",
+  "stop_reason": "completed",
+  "final_text": "All done.",
+  "steps": 2,
+  "input_tokens": 839,
+  "output_tokens": 13,
+  "cached_tokens": 5,
+  "cost_usd": 0.01011265,
+  "duration_ms": 4000,
+  "cost_incomplete": false,
+  "provider_wait_s": 0.0,
+  "usage_limit": null
+ }
+}

@@ -1,0 +1,249 @@
+{
+ "events": [
+  {
+   "seq": 1,
+   "schema_version": 1,
+   "event_type": "session_started",
+   "system_prompt": "You are a test.",
+   "tool_definitions": [
+    {
+     "name": "act",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "write_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "edit_file",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    },
+    {
+     "name": "run_tests",
+     "description": "Do what the script says.",
+     "parameters": {
+      "properties": {
+       "do": {
+        "default": "ok",
+        "title": "Do",
+        "type": "string"
+       },
+       "path": {
+        "default": "a.txt",
+        "title": "Path",
+        "type": "string"
+       }
+      },
+      "title": "Input",
+      "type": "object"
+     }
+    }
+   ],
+   "config": {
+    "setting": 1
+   },
+   "fingerprint": "8997732ff383b5d46eada5f1e29c94a156f957cadd34c9d4b68d8bf5e09b7324"
+  },
+  {
+   "seq": 2,
+   "schema_version": 1,
+   "event_type": "user_message",
+   "text": "do the thing",
+   "origin": "human"
+  },
+  {
+   "seq": 3,
+   "schema_version": 1,
+   "event_type": "model_request",
+   "model": "deepseek-v4.1-flash",
+   "message_count": 2,
+   "estimated_input_tokens": 265,
+   "attempt": 1
+  },
+  {
+   "seq": 4,
+   "schema_version": 1,
+   "event_type": "model_response",
+   "text": "Working.",
+   "reasoning_text": "Hm.",
+   "tool_calls": [
+    {
+     "id": "c1",
+     "name": "act",
+     "arguments": {
+      "do": "ok"
+     },
+     "raw_arguments": "{\"do\": \"ok\"}"
+    },
+    {
+     "id": "c2",
+     "name": "act",
+     "arguments": {
+      "do": "ok"
+     },
+     "raw_arguments": "{\"do\": \"ok\"}"
+    }
+   ],
+   "finish_reason": "tool_calls",
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "usage_estimated": false,
+   "cost_usd": 0.01,
+   "latency_ms": 0
+  },
+  {
+   "seq": 5,
+   "schema_version": 1,
+   "event_type": "tool_started",
+   "tool_call_id": "c1",
+   "name": "act",
+   "raw_arguments": "{\"do\": \"ok\"}",
+   "arguments": {
+    "do": "ok"
+   }
+  },
+  {
+   "seq": 6,
+   "schema_version": 1,
+   "event_type": "permission_decision",
+   "tool_call_id": "c1",
+   "tool_name": "act",
+   "rule": "default",
+   "outcome": "allow"
+  },
+  {
+   "seq": 7,
+   "schema_version": 1,
+   "event_type": "error",
+   "kind": "cancelled",
+   "message": "Cancelled after tool execution",
+   "retried": false
+  },
+  {
+   "seq": 8,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c1",
+   "name": "act",
+   "result": "Tests: ok a.txt",
+   "duration_ms": 2000,
+   "is_error": false,
+   "truncated": false
+  },
+  {
+   "seq": 9,
+   "schema_version": 1,
+   "event_type": "tool_finished",
+   "tool_call_id": "c2",
+   "name": "act",
+   "result": "Interrupted: the run was cancelled before this tool ran.",
+   "duration_ms": 0,
+   "is_error": true,
+   "truncated": false
+  },
+  {
+   "seq": 10,
+   "schema_version": 1,
+   "event_type": "session_finished",
+   "stop_reason": "cancelled",
+   "steps": 1,
+   "input_tokens": 100,
+   "output_tokens": 10,
+   "cached_tokens": 5,
+   "cost_usd": 0.01,
+   "duration_ms": 3000,
+   "cost_incomplete": false,
+   "provider_wait_s": 0.0
+  }
+ ],
+ "requests": [
+  {
+   "model": "deepseek-v4.1-flash",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test."
+    },
+    {
+     "role": "user",
+     "content": "do the thing"
+    }
+   ],
+   "tools": [
+    "act",
+    "write_file",
+    "edit_file",
+    "run_tests"
+   ],
+   "max_output_tokens": 256,
+   "temperature": null,
+   "reasoning_effort": "low",
+   "session_id": "recorded"
+  }
+ ],
+ "streamed": "Working.",
+ "artifacts": {},
+ "result": {
+  "session_id": "recorded",
+  "stop_reason": "cancelled",
+  "final_text": "",
+  "steps": 1,
+  "input_tokens": 100,
+  "output_tokens": 10,
+  "cached_tokens": 5,
+  "cost_usd": 0.01,
+  "duration_ms": 3000,
+  "cost_incomplete": false,
+  "provider_wait_s": 0.0,
+  "usage_limit": null
+ }
+}
