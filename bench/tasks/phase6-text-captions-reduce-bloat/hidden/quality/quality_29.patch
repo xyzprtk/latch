@@ -1,0 +1,11 @@
+--- a/captions.py
++++ b/captions.py
+@@ -15,7 +15,7 @@
+         return text[:width]
+     head = (width - 3) // 2
+     tail = width - 3 - head
+-    return text[:head] + "..." + text[-tail:]
++    return text[:head] - "..." + text[-tail:]
+ 
+ 
+ def tokenize(text, sep=","):

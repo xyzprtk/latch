@@ -33,6 +33,7 @@ from latch.core.loop import RunResult, run_loop
 from latch.core.session import SessionStore, SessionStoreError, read_events
 from latch.models.base import ModelError, UsageLimitError
 from latch.models.openai_chat import OpenAIChatClient
+from latch.models.retry import RetryingModelClient
 from latch.permissions.policy import (
     PermissionPolicy,
     PermissionRule,
@@ -62,6 +63,8 @@ from latch.tools.search import GrepTool, ListFilesTool
 from latch.tools.shell import BashTool
 from latch.tools.testing import CoverageReportTool, RunTestsTool
 from latch_bench.fingerprint import FingerprintError
+from latch_bench.quality import QualityError, make_quality_mutants, score_file
+from latch_bench.regrade import RegradeError, regrade_file
 from latch_bench.report import render_html, render_markdown
 from latch_bench.runner import (
     Configuration,
@@ -72,7 +75,7 @@ from latch_bench.runner import (
     TrialRecord,
     load_records,
 )
-from latch_bench.task import TaskError, load_tasks
+from latch_bench.task import FAMILIES, TaskError, load_tasks
 from latch_bench.validate import validate_tasks
 
 CONFIRMATIONS_FILE = "confirmed_directories.json"
@@ -273,7 +276,7 @@ async def _run_task(
             log=store,
             user_task=task,
             model=settings.model,
-            client=client,
+            client=RetryingModelClient(client),
             tools=_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
@@ -484,7 +487,7 @@ async def _resume_task(
             log=store,
             user_task="",
             model=model,
-            client=client,
+            client=RetryingModelClient(client),
             tools=_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
@@ -713,7 +716,7 @@ async def _chat_turn(
             log=store,
             user_task=message,
             model=settings.model,
-            client=client,
+            client=RetryingModelClient(client),
             tools=_registry(),
             sandbox=sandbox,
             artifacts_dir=paths.artifacts,
@@ -1180,6 +1183,142 @@ def eval_validate(
     typer.echo(f"Validated {len(results)} task(s): {len(results) - failed} passed, {failed} failed")
     if failed:
         raise typer.Exit(code=1)
+
+
+@eval_app.command("regrade")
+def eval_regrade(
+    out: Annotated[
+        Path, typer.Option("--out", help="Write regraded records to this path.")
+    ],
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    family: Annotated[
+        str | None,
+        typer.Option("--family", help="Only regrade records in this family."),
+    ] = None,
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 2,
+) -> None:
+    if family is not None and family not in FAMILIES:
+        typer.echo(f"--family must be one of: {', '.join(FAMILIES)}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    try:
+        records = asyncio.run(
+            regrade_file(
+                results,
+                out,
+                tasks=tasks,
+                family=family,
+                concurrency=concurrency,
+            )
+        )
+    except (RegradeError, RuntimeError) as exc:
+        typer.echo(f"Regrade error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    regraded = sum(1 for record in records if record.regraded_at is not None)
+    typer.echo(f"Regraded {regraded} record(s); wrote {len(records)} to {out}")
+
+
+@eval_app.command("make-quality-mutants")
+def eval_make_quality_mutants(
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    tasks_filter: Annotated[
+        str | None,
+        typer.Option("--tasks", help="Comma separated task ids to process."),
+    ] = None,
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 4,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Replace existing quality mutant patches."),
+    ] = False,
+) -> None:
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    if tasks_filter:
+        wanted = {item.strip() for item in tasks_filter.split(",") if item.strip()}
+        tasks = [task for task in tasks if task.id in wanted]
+    if not tasks:
+        typer.echo("No tasks to process.", err=True)
+        raise typer.Exit(code=1)
+    try:
+        summaries = asyncio.run(
+            make_quality_mutants(
+                results,
+                tasks,
+                force=force,
+                concurrency=concurrency,
+            )
+        )
+    except (QualityError, RuntimeError) as exc:
+        typer.echo(f"Quality mutant error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    for summary in summaries:
+        typer.echo(
+            f"{summary.task_id}: candidates={summary.candidates} "
+            f"dropped_import={summary.import_dropped} "
+            f"dropped_never_caught={summary.never_caught_dropped} "
+            f"kept={summary.kept}"
+        )
+    typer.echo(
+        f"Wrote {sum(summary.kept for summary in summaries)} quality mutant(s) "
+        f"for {len(summaries)} task(s)."
+    )
+
+
+@eval_app.command("quality")
+def eval_quality(
+    out: Annotated[
+        Path, typer.Option("--out", help="Write scored records to this path.")
+    ],
+    results: Annotated[
+        Path, typer.Option("--results", help="Trial records JSON Lines file.")
+    ] = Path("results/trials.jsonl"),
+    tasks_dir: Annotated[
+        Path, typer.Option("--tasks-dir", help="Directory containing benchmark tasks.")
+    ] = Path("bench/tasks"),
+    concurrency: Annotated[int, typer.Option("--concurrency", min=1)] = 2,
+) -> None:
+    try:
+        tasks = load_tasks(tasks_dir)
+    except TaskError as exc:
+        typer.echo(f"Task error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    def on_progress(done: int, total: int) -> None:
+        if done == 1 or done == total or done % 25 == 0:
+            typer.echo(f"Scored {done}/{total} trial(s)")
+
+    try:
+        records = asyncio.run(
+            score_file(
+                results,
+                out,
+                tasks=tasks,
+                concurrency=concurrency,
+                on_progress=on_progress,
+            )
+        )
+    except (QualityError, RuntimeError) as exc:
+        typer.echo(f"Quality error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    scored = sum(1 for record in records if record.quality is not None)
+    typer.echo(f"Scored {scored} trial(s); wrote {len(records)} to {out}")
 
 
 if __name__ == "__main__":

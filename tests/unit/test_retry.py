@@ -65,6 +65,7 @@ async def test_retries_after_partial_stream_and_emits_new_attempt() -> None:
     assert events[0].attempt == 1
     assert isinstance(events[2], AttemptFailed)
     assert events[2].retried is True
+    assert events[2].delay_s == 0.5
     assert isinstance(events[3], AttemptStarted)
     assert events[3].attempt == 2
 
@@ -127,3 +128,17 @@ def test_parse_retry_after_seconds_and_bad_values() -> None:
     assert parse_retry_after("3") == 3.0
     assert parse_retry_after("  ") is None
     assert parse_retry_after("not-a-number") is None
+
+
+@pytest.mark.asyncio
+async def test_long_retry_after_is_not_waited_out() -> None:
+    inner = FlakyClient([RetryableModelError("busy", retry_after=3600.0)])
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    client = RetryingModelClient(inner, sleep=fake_sleep)
+    with pytest.raises(RetryableModelError, match="busy"):
+        await collect(client, ModelRequest(model="m", messages=[]))
+    assert sleeps == []

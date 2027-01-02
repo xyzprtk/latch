@@ -17,6 +17,7 @@ from latch.core.limits import Limits
 from latch.core.loop import RunResult, run_loop
 from latch.core.session import SessionStore, read_events
 from latch.models.base import (
+    AttemptFailed,
     AttemptStarted,
     Finished,
     ModelClient,
@@ -265,3 +266,210 @@ async def test_cancel_during_tool_writes_interrupted_results(tmp_path: Path) -> 
     assert "cancelled before this tool ran" in finished[1].result
     assert isinstance(events[-1], SessionFinishedEvent)
     assert events[-1].stop_reason == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_deadline_during_model_reply_stops_max_time_and_resumes(
+    tmp_path: Path,
+) -> None:
+    log = SessionStore(tmp_path / "latch.db", session_id="s1")
+    hanging = HangingModelClient()
+    result = await asyncio.wait_for(
+        run_loop(
+            log=log,
+            user_task="do the thing",
+            model="deepseek-v4.1-flash",
+            client=hanging,
+            tools=ToolRegistry([EchoTool()]),
+            sandbox=LocalSandbox(tmp_path / "workspace"),
+            artifacts_dir=tmp_path / "artifacts",
+            system_prompt=SYSTEM_PROMPT,
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.05),
+            config_snapshot={},
+            max_output_tokens=256,
+        ),
+        timeout=2.0,
+    )
+    assert result.stop_reason == "max_time"
+    assert result.cost_incomplete is True
+    events = read_events(log.db_path, log.session_id)
+    assert not any(isinstance(event, ModelResponseEvent) for event in events)
+    assert any(
+        isinstance(event, ErrorEvent) and event.kind == "max_time" for event in events
+    )
+    assert isinstance(events[-1], SessionFinishedEvent)
+    assert events[-1].stop_reason == "max_time"
+    assert events[-1].cost_incomplete is True
+
+    resumed_client = ScriptedModel([ScriptedReply(text="finished")])
+    resumed = await run_loop(
+        log=SessionStore(log.db_path, session_id="s1"),
+        user_task="",
+        model="deepseek-v4.1-flash",
+        client=resumed_client,
+        tools=ToolRegistry([EchoTool()]),
+        sandbox=LocalSandbox(tmp_path / "workspace"),
+        artifacts_dir=tmp_path / "artifacts",
+        system_prompt=SYSTEM_PROMPT,
+        limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=5.0),
+        config_snapshot={},
+        max_output_tokens=256,
+        resume=True,
+    )
+    assert resumed.stop_reason == "completed"
+    assert resumed.final_text == "finished"
+    assert all(
+        not (message.role == "assistant" and message.content == "partial")
+        for message in resumed_client.requests[0].messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_deadline_during_tool_call_writes_results_and_resumes(
+    tmp_path: Path,
+) -> None:
+    hanging_tool = HangingTool()
+    scripted = ScriptedModel(
+        [
+            ScriptedReply(
+                tool_calls=[
+                    tool_call("hang", {"message": "one"}, call_id="c1"),
+                    tool_call("echo", {"message": "two"}, call_id="c2"),
+                ],
+                finish_reason="tool_calls",
+            ),
+            ScriptedReply(text="unused"),
+        ]
+    )
+    log = SessionStore(tmp_path / "latch.db", session_id="s1")
+    result = await asyncio.wait_for(
+        run_loop(
+            log=log,
+            user_task="do the thing",
+            model="deepseek-v4.1-flash",
+            client=scripted,
+            tools=ToolRegistry([hanging_tool, EchoTool()]),
+            sandbox=LocalSandbox(tmp_path / "workspace"),
+            artifacts_dir=tmp_path / "artifacts",
+            system_prompt=SYSTEM_PROMPT,
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.05),
+            config_snapshot={},
+            max_output_tokens=256,
+        ),
+        timeout=2.0,
+    )
+    assert result.stop_reason == "max_time"
+    events = read_events(log.db_path, log.session_id)
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert [event.tool_call_id for event in finished] == ["c1", "c2"]
+    assert all(event.is_error for event in finished)
+    assert "time limit was reached before this tool finished" in finished[0].result
+    assert "time limit was reached before this tool ran" in finished[1].result
+    assert isinstance(events[-1], SessionFinishedEvent)
+    assert events[-1].stop_reason == "max_time"
+    assert result.cost_incomplete is False
+    assert events[-1].cost_incomplete is False
+
+    resumed_client = ScriptedModel([ScriptedReply(text="finished")])
+    resumed = await run_loop(
+        log=SessionStore(log.db_path, session_id="s1"),
+        user_task="",
+        model="deepseek-v4.1-flash",
+        client=resumed_client,
+        tools=ToolRegistry([EchoTool()]),
+        sandbox=LocalSandbox(tmp_path / "workspace"),
+        artifacts_dir=tmp_path / "artifacts",
+        system_prompt=SYSTEM_PROMPT,
+        limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=5.0),
+        config_snapshot={},
+        max_output_tokens=256,
+        resume=True,
+    )
+    assert resumed.stop_reason == "completed"
+    sent = resumed_client.requests[0].messages
+    from latch.core.messages import AssistantMessage, ToolResultMessage
+
+    assistants = [message for message in sent if isinstance(message, AssistantMessage)]
+    results = [message for message in sent if isinstance(message, ToolResultMessage)]
+    assert [call.id for call in assistants[-1].tool_calls] == ["c1", "c2"]
+    assert [message.tool_call_id for message in results] == ["c1", "c2"]
+
+
+@pytest.mark.asyncio
+async def test_deadline_during_shell_tool_kills_running_command(tmp_path: Path) -> None:
+    from latch.tools.shell import BashTool
+
+    workspace = tmp_path / "workspace"
+    marker = workspace / "finished.txt"
+    scripted = ScriptedModel(
+        [
+            ScriptedReply(
+                tool_calls=[
+                    tool_call(
+                        "bash",
+                        {"command": "sleep 0.4; echo done > finished.txt"},
+                        call_id="c1",
+                    )
+                ],
+                finish_reason="tool_calls",
+            )
+        ]
+    )
+    result = await asyncio.wait_for(
+        run_loop(
+            log=SessionStore(tmp_path / "latch.db", session_id="s1"),
+            user_task="do the thing",
+            model="deepseek-v4.1-flash",
+            client=scripted,
+            tools=ToolRegistry([BashTool()]),
+            sandbox=LocalSandbox(workspace),
+            artifacts_dir=tmp_path / "artifacts",
+            system_prompt=SYSTEM_PROMPT,
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.1),
+            config_snapshot={},
+            max_output_tokens=256,
+        ),
+        timeout=2.0,
+    )
+    assert result.stop_reason == "max_time"
+    await asyncio.sleep(0.5)
+    assert not marker.exists()
+
+
+@pytest.mark.asyncio
+async def test_provider_retry_wait_does_not_use_up_the_time_limit(
+    tmp_path: Path,
+) -> None:
+    class BusyThenReadyClient:
+        async def complete(self, request: ModelRequest) -> AsyncIterator[StreamEvent]:
+            del request
+            yield AttemptStarted(attempt=1)
+            yield AttemptFailed(kind="busy", message="try later", delay_s=0.4)
+            await asyncio.sleep(0.4)
+            yield AttemptStarted(attempt=2)
+            yield TextDelta(text="done")
+            yield Finished(finish_reason="stop")
+
+    async def run(session_id: str, client: ModelClient) -> RunResult:
+        return await run_loop(
+            log=SessionStore(tmp_path / "latch.db", session_id=session_id),
+            user_task="do the thing",
+            model="deepseek-v4.1-flash",
+            client=client,
+            tools=ToolRegistry([EchoTool()]),
+            sandbox=LocalSandbox(tmp_path / "workspace"),
+            artifacts_dir=tmp_path / "artifacts",
+            system_prompt=SYSTEM_PROMPT,
+            limits=Limits(max_steps=5, max_cost_usd=10.0, max_time_s=0.2),
+            config_snapshot={},
+            max_output_tokens=256,
+        )
+
+    waited = await run("waited", BusyThenReadyClient())
+    assert waited.stop_reason == "completed"
+    assert waited.final_text == "done"
+    assert waited.provider_wait_s == pytest.approx(0.4)
+
+    hung = await asyncio.wait_for(run("hung", HangingModelClient()), timeout=2.0)
+    assert hung.stop_reason == "max_time"
+    assert hung.provider_wait_s == 0.0

@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -7,7 +7,7 @@
+     key, value = text.split("=", 1)
+     key = key.strip()
+     value = value.strip()
+-    if not key:
++    if not (not key):
+         raise ValueError("empty key")
+     if not value:
+         raise ValueError("empty value")

@@ -33,6 +33,7 @@ class AttemptFailed(BaseModel):
     kind: str
     message: str
     retried: bool = True
+    delay_s: float = 0.0
 
 
 class TextDelta(BaseModel):

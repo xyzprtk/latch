@@ -6,9 +6,14 @@ from latch.core.events import Event
 from latch_bench.stats import (
     ConfigSummary,
     PairedComparison,
+    PairedDifference,
+    QualityPairedComparison,
+    QualitySliceSummary,
     SliceSummary,
     filter_clean,
     paired_comparison,
+    quality_paired_comparison,
+    quality_slices,
     slice_summaries,
     summarize,
 )
@@ -29,12 +34,111 @@ def _number(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}"
 
 
+def _maybe_percent(value: float | None) -> str:
+    return "n/a" if value is None else _percent(value)
+
+
+def _quality_table_lines(
+    slices: Sequence[QualitySliceSummary],
+) -> list[str]:
+    lines = [
+        "### Suite quality",
+        "",
+        "Failing trials count as 0 for strength. Passing trials without a "
+        "quality score are reported as unscored and left out of the averages.",
+        "",
+        "| Scope | Tasks | Strength avg | Strength median | Redundancy avg | "
+        "Redundancy median | Test count avg | Test count median | "
+        "Uninformative | Unscored passing |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for item in slices:
+        lines.append(
+            f"| {item.scope} | {item.task_count} | "
+            f"{_maybe_percent(item.strength_mean)} | "
+            f"{_maybe_percent(item.strength_median)} | "
+            f"{_maybe_percent(item.redundancy_mean)} | "
+            f"{_maybe_percent(item.redundancy_median)} | "
+            f"{_number(item.test_count_mean)} | "
+            f"{_number(item.test_count_median)} | "
+            f"{item.uninformative} | {item.unscored_passing} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _quality_diff_cells(
+    difference: PairedDifference | None,
+) -> tuple[str, str, str]:
+    if difference is None:
+        return "n/a", "n/a", "n/a"
+    outcome = (
+        "real difference"
+        if difference.is_real
+        else "not measurable at this sample size"
+    )
+    return (
+        f"{difference.mean_difference:+.3f}",
+        f"[{difference.ci_low:+.3f}, {difference.ci_high:+.3f}]",
+        outcome,
+    )
+
+
+def _quality_comparison_lines(
+    comparisons: Sequence[
+        tuple[str, str, str, QualityPairedComparison]
+    ],
+) -> list[str]:
+    lines = [
+        "## Suite quality comparisons",
+        "",
+        "Differences are OpenCode minus Latch, compared task by task. "
+        "Strength uses all common tasks; redundancy and test count use tasks "
+        "both configurations solved at least once.",
+        "",
+        "| Comparison | Strength tasks | Strength diff | Strength 95% interval | "
+        "Strength result | Solved tasks | Redundancy diff | "
+        "Redundancy 95% interval | Redundancy result | Test count diff | "
+        "Test count 95% interval | Test count result |",
+        "|---|---:|---:|---|---|---:|---:|---|---|---:|---|---|",
+    ]
+    for label, _baseline, _compared, comparison in comparisons:
+        strength_tasks = (
+            comparison.strength.tasks if comparison.strength is not None else 0
+        )
+        if comparison.redundancy is not None:
+            solved_tasks = comparison.redundancy.tasks
+        elif comparison.test_count is not None:
+            solved_tasks = comparison.test_count.tasks
+        else:
+            solved_tasks = 0
+        strength_diff, strength_interval, strength_result = _quality_diff_cells(
+            comparison.strength
+        )
+        redundancy_diff, redundancy_interval, redundancy_result = (
+            _quality_diff_cells(comparison.redundancy)
+        )
+        test_diff, test_interval, test_result = _quality_diff_cells(
+            comparison.test_count
+        )
+        lines.append(
+            f"| {label} | {strength_tasks} | {strength_diff} | "
+            f"{strength_interval} | {strength_result} | {solved_tasks} | "
+            f"{redundancy_diff} | {redundancy_interval} | {redundancy_result} | "
+            f"{test_diff} | {test_interval} | {test_result} |"
+        )
+    lines.append("")
+    return lines
+
+
 def _render_config(
     summary: ConfigSummary,
     *,
     pilot: bool,
     meta: dict[str, set[str]] | None = None,
     slices: Sequence[SliceSummary] = (),
+    regraded_count: int = 0,
+    quality: Sequence[QualitySliceSummary] = (),
 ) -> list[str]:
     lines = [f"## Configuration: `{summary.configuration}`", ""]
     if meta:
@@ -56,6 +160,8 @@ def _render_config(
             )
         if summary.infra_errors:
             lines.append(f"Infrastructure errors: {summary.infra_errors}")
+        if regraded_count:
+            lines.append(f"Regraded records: {regraded_count}")
         lines.append("")
         return lines
     if pilot:
@@ -64,24 +170,33 @@ def _render_config(
             "Effects whose interval includes zero are not measurable at this sample size."
         )
         lines.append("")
-    lines.extend(
-        [
-            f"- Tasks: {summary.task_count}",
-            f"- Trials: {summary.trial_count}",
-            f"- Pass rate: {_percent(summary.pass_rate)} "
-            f"(95% interval {_percent(summary.ci_low)} to {_percent(summary.ci_high)})",
-            f"- Reliability (all trials passed): {_percent(summary.reliability)}",
-            f"- Cost per trial: {_money(summary.cost_per_trial)}",
-            f"- Cost per solved task: {_money(summary.cost_per_solved_task)}",
-            f"- Median steps: {_number(summary.median_steps)}",
-            f"- Median tokens: {_number(summary.median_tokens)}",
-            f"- Median cached tokens: {_number(summary.median_cached_tokens)}",
-            f"- Median wall time: {_number(summary.median_wall_time_s)} s",
-            f"- Excluded dirty trials: {summary.excluded_dirty}",
-            f"- Infrastructure errors: {summary.infra_errors}",
-            "",
-        ]
-    )
+    summary_lines = [
+        f"- Tasks: {summary.task_count}",
+        f"- Trials: {summary.trial_count}",
+        f"- Pass rate: {_percent(summary.pass_rate)} "
+        f"(95% interval {_percent(summary.ci_low)} to {_percent(summary.ci_high)})",
+        f"- Reliability (all trials passed): {_percent(summary.reliability)}",
+        f"- Cost per trial: {_money(summary.cost_per_trial)}",
+        f"- Cost per solved task: {_money(summary.cost_per_solved_task)}",
+        f"- Median steps: {_number(summary.median_steps)}",
+        f"- Median tokens: {_number(summary.median_tokens)}",
+        f"- Median cached tokens: {_number(summary.median_cached_tokens)}",
+        f"- Cache hit rate: {_maybe_percent(summary.cache_hit_rate)}",
+        f"- Uncached input tokens per request: "
+        f"{_number(summary.uncached_input_tokens_per_request)}",
+        f"- Missed reuse tokens per request: "
+        f"{_number(summary.missed_reuse_tokens_per_request)}",
+        f"- Cost incomplete trials: {summary.cost_incomplete}",
+        f"- Median wall time without provider waits: {_number(summary.median_wall_time_s)} s",
+        f"- Excluded dirty trials: {summary.excluded_dirty}",
+        f"- Infrastructure errors: {summary.infra_errors}",
+    ]
+    if regraded_count:
+        summary_lines.append(f"- Regraded records: {regraded_count}")
+    summary_lines.append("")
+    lines.extend(summary_lines)
+    if quality:
+        lines.extend(_quality_table_lines(quality))
     if slices:
         lines.extend(
             [
@@ -143,9 +258,9 @@ MODEL_ORDER = (
 )
 
 
-def _planned_comparisons(
+def _chosen_harness_models(
     records: Sequence["TrialRecord"], selected: Sequence[str]
-) -> list[tuple[str, str, str, PairedComparison]]:
+) -> dict[tuple[str, str], str]:
     by_harness_model: dict[tuple[str, str], list[str]] = defaultdict(list)
     for name in selected:
         clean = filter_clean(records, name)
@@ -165,7 +280,10 @@ def _planned_comparisons(
             chosen[(harness, model)] = preferred
         elif len(names) == 1:
             chosen[(harness, model)] = names[0]
-    result: list[tuple[str, str, str, PairedComparison]] = []
+    return chosen
+
+
+def _ordered_models(chosen: dict[tuple[str, str], str]) -> list[str]:
     ordered_models = [
         model
         for model in MODEL_ORDER
@@ -174,6 +292,15 @@ def _planned_comparisons(
     ordered_models.extend(
         sorted({model for (_, model) in chosen if model not in ordered_models})
     )
+    return ordered_models
+
+
+def _planned_comparisons(
+    records: Sequence["TrialRecord"], selected: Sequence[str]
+) -> list[tuple[str, str, str, PairedComparison]]:
+    chosen = _chosen_harness_models(records, selected)
+    ordered_models = _ordered_models(chosen)
+    result: list[tuple[str, str, str, PairedComparison]] = []
     seen_pairs: set[tuple[str, str]] = set()
     for model in ordered_models:
         latch = chosen.get(("latch", model))
@@ -212,6 +339,25 @@ def _planned_comparisons(
                     )
                 )
                 seen_pairs.add((base_name, other_name))
+    return result
+
+
+def _quality_comparisons(
+    records: Sequence["TrialRecord"], selected: Sequence[str]
+) -> list[tuple[str, str, str, QualityPairedComparison]]:
+    chosen = _chosen_harness_models(records, selected)
+    result: list[tuple[str, str, str, QualityPairedComparison]] = []
+    for model in _ordered_models(chosen):
+        latch = chosen.get(("latch", model))
+        opencode = chosen.get(("opencode", model))
+        if not latch or not opencode:
+            continue
+        comparison = quality_paired_comparison(
+            filter_clean(records, latch), filter_clean(records, opencode)
+        )
+        if comparison is None:
+            continue
+        result.append((f"OpenCode vs Latch: {model}", latch, opencode, comparison))
     return result
 
 
@@ -320,6 +466,11 @@ def render_markdown(
     planned = _planned_comparisons(records, selected)
     if planned:
         lines.extend(_comparison_table_lines(planned))
+    has_quality = any(record.quality is not None for record in records)
+    if has_quality:
+        quality_comparisons = _quality_comparisons(records, selected)
+        if quality_comparisons:
+            lines.extend(_quality_comparison_lines(quality_comparisons))
     for summary in summaries:
         config_records = [
             record
@@ -337,12 +488,24 @@ def render_markdown(
                 if record.reasoning_effort
             },
         }
+        regraded_count = sum(
+            1
+            for record in records
+            if record.configuration == summary.configuration
+            and record.regraded_at is not None
+        )
         lines.extend(
             _render_config(
                 summary,
                 pilot=bool(pilot),
                 meta=meta,
                 slices=slice_summaries(records, configuration=summary.configuration),
+                regraded_count=regraded_count,
+                quality=(
+                    quality_slices(records, summary.configuration)
+                    if has_quality
+                    else ()
+                ),
             )
         )
     return "\n".join(lines).rstrip() + "\n"
@@ -508,11 +671,71 @@ def render_html(
             )
         parts.append("</tbody></table></section>")
 
+    has_quality = any(record.quality is not None for record in records)
+    if has_quality:
+        quality_comparisons = _quality_comparisons(records, selected)
+        if quality_comparisons:
+            parts.extend(
+                [
+                    "<section><h2>Suite quality comparisons</h2>",
+                    '<p class="muted">Differences are OpenCode minus Latch, compared '
+                    "task by task. Strength uses all common tasks; redundancy and test "
+                    "count use tasks both configurations solved at least once.</p>",
+                    "<table><thead><tr><th>Comparison</th><th>Baseline</th>"
+                    "<th>Compared</th><th>Strength tasks</th><th>Strength diff</th>"
+                    "<th>Strength 95% interval</th><th>Strength result</th>"
+                    "<th>Solved tasks</th><th>Redundancy diff</th>"
+                    "<th>Redundancy 95% interval</th><th>Redundancy result</th>"
+                    "<th>Test count diff</th><th>Test count 95% interval</th>"
+                    "<th>Test count result</th></tr></thead><tbody>",
+                ]
+            )
+            for label, baseline, compared, quality_comparison in quality_comparisons:
+                strength_tasks = (
+                    quality_comparison.strength.tasks
+                    if quality_comparison.strength is not None
+                    else 0
+                )
+                if quality_comparison.redundancy is not None:
+                    solved_tasks = quality_comparison.redundancy.tasks
+                elif quality_comparison.test_count is not None:
+                    solved_tasks = quality_comparison.test_count.tasks
+                else:
+                    solved_tasks = 0
+                strength_diff, strength_interval, strength_result = (
+                    _quality_diff_cells(quality_comparison.strength)
+                )
+                redundancy_diff, redundancy_interval, redundancy_result = (
+                    _quality_diff_cells(quality_comparison.redundancy)
+                )
+                test_diff, test_interval, test_result = _quality_diff_cells(
+                    quality_comparison.test_count
+                )
+                parts.append(
+                    f"<tr><td>{_esc(label)}</td><td>{_esc(baseline)}</td>"
+                    f'<td><a href="#cfg-{_slug(compared)}">{_esc(compared)}</a></td>'
+                    f'<td class="num">{strength_tasks}</td>'
+                    f'<td class="num">{_esc(strength_diff)}</td>'
+                    f"<td>{_esc(strength_interval)}</td>"
+                    f"<td>{_esc(strength_result)}</td>"
+                    f'<td class="num">{solved_tasks}</td>'
+                    f'<td class="num">{_esc(redundancy_diff)}</td>'
+                    f"<td>{_esc(redundancy_interval)}</td>"
+                    f"<td>{_esc(redundancy_result)}</td>"
+                    f'<td class="num">{_esc(test_diff)}</td>'
+                    f"<td>{_esc(test_interval)}</td>"
+                    f"<td>{_esc(test_result)}</td></tr>"
+                )
+            parts.append("</tbody></table></section>")
+
     for summary in summaries:
         slug = _slug(summary.configuration)
         config_records = [
             record for record in records if record.configuration == summary.configuration
         ]
+        regraded_count = sum(
+            1 for record in config_records if record.regraded_at is not None
+        )
         parts.append(f'<section id="cfg-{slug}">')
         parts.append(f"<h2>Configuration: <code>{_esc(summary.configuration)}</code></h2>")
         first_clean = next(
@@ -533,10 +756,14 @@ def render_html(
                 )
             parts.append(f'<p class="muted">{"; ".join(meta_parts)}</p>')
         if summary.trial_count == 0:
+            regraded_text = (
+                f" Regraded records: {regraded_count}." if regraded_count else ""
+            )
             parts.append(
                 '<p>No clean complete trials for this configuration.'
                 f" Excluded dirty trials: {summary.excluded_dirty}."
-                f" Infrastructure errors: {summary.infra_errors}.</p></section>"
+                f" Infrastructure errors: {summary.infra_errors}."
+                f"{regraded_text}</p></section>"
             )
             continue
         parts.append("<ul>")
@@ -556,10 +783,61 @@ def render_html(
         parts.append(f"<li>Median steps: {_number(summary.median_steps)}</li>")
         parts.append(f"<li>Median tokens: {_number(summary.median_tokens)}</li>")
         parts.append(f"<li>Median cached tokens: {_number(summary.median_cached_tokens)}</li>")
-        parts.append(f"<li>Median wall time: {_number(summary.median_wall_time_s)} s</li>")
+        parts.append(
+            f"<li>Cache hit rate: {_maybe_percent(summary.cache_hit_rate)}</li>"
+        )
+        parts.append(
+            "<li>Uncached input tokens per request: "
+            f"{_number(summary.uncached_input_tokens_per_request)}</li>"
+        )
+        parts.append(
+            "<li>Missed reuse tokens per request: "
+            f"{_number(summary.missed_reuse_tokens_per_request)}</li>"
+        )
+        parts.append(
+            f"<li>Cost incomplete trials: {summary.cost_incomplete}</li>"
+        )
+        parts.append(
+            "<li>Median wall time without provider waits: "
+            f"{_number(summary.median_wall_time_s)} s</li>"
+        )
         parts.append(f"<li>Excluded dirty trials: {summary.excluded_dirty}</li>")
         parts.append(f"<li>Infrastructure errors: {summary.infra_errors}</li>")
+        if regraded_count:
+            parts.append(f"<li>Regraded records: {regraded_count}</li>")
         parts.append("</ul>")
+
+        quality = (
+            quality_slices(records, summary.configuration) if has_quality else ()
+        )
+        if quality:
+            parts.append("<h3>Suite quality</h3>")
+            parts.append(
+                '<p class="muted">Failing trials count as 0 for strength. '
+                "Passing trials without a quality score are reported as unscored "
+                "and left out of the averages.</p>"
+            )
+            parts.append(
+                "<table><thead><tr><th>Scope</th><th>Tasks</th><th>Strength avg</th>"
+                "<th>Strength median</th><th>Redundancy avg</th>"
+                "<th>Redundancy median</th><th>Test count avg</th>"
+                "<th>Test count median</th><th>Uninformative</th>"
+                "<th>Unscored passing</th></tr></thead><tbody>"
+            )
+            for quality_item in quality:
+                parts.append(
+                    f"<tr><td>{_esc(quality_item.scope)}</td>"
+                    f'<td class="num">{quality_item.task_count}</td>'
+                    f'<td class="num">{_maybe_percent(quality_item.strength_mean)}</td>'
+                    f'<td class="num">{_maybe_percent(quality_item.strength_median)}</td>'
+                    f'<td class="num">{_maybe_percent(quality_item.redundancy_mean)}</td>'
+                    f'<td class="num">{_maybe_percent(quality_item.redundancy_median)}</td>'
+                    f'<td class="num">{_number(quality_item.test_count_mean)}</td>'
+                    f'<td class="num">{_number(quality_item.test_count_median)}</td>'
+                    f'<td class="num">{quality_item.uninformative}</td>'
+                    f'<td class="num">{quality_item.unscored_passing}</td></tr>'
+                )
+            parts.append("</tbody></table>")
 
         slices = slice_summaries(records, configuration=summary.configuration)
         if slices:

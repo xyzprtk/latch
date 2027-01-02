@@ -1,0 +1,8 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -180,4 +180,4 @@
+     """
+     path = expanduser(path)
+     path = expandvars(path)
+-    return path
++    return None

@@ -1,0 +1,9 @@
+--- a/billing.py
++++ b/billing.py
+@@ -46,5 +46,5 @@
+     for item in values:
+         total += item
+         if item < 0:
+-            negatives += 1
++            negatives += 2
+     return {"total": total, "negatives": negatives, "count": len(values)}

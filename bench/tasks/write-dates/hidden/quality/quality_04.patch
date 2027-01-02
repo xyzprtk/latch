@@ -1,0 +1,9 @@
+--- a/dates.py
++++ b/dates.py
+@@ -1,5 +1,5 @@
+ def is_leap_year(year):
+-    if year % 400 == 0:
++    if year % 400 != 0:
+         return True
+     if year % 100 == 0:
+         return False

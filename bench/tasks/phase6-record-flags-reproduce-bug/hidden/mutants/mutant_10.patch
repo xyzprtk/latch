@@ -1,8 +1,0 @@
---- a/flags.py
-+++ b/flags.py
-@@ -1,4 +1,4 @@
--DEFAULT_PREFIX = "fla_"
-+DEFAULT_PREFIX = "changed_fla_"
- 
- 
- def parse_pair(text):

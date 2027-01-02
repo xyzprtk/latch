@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -20,7 +20,7 @@
+         tag = part.strip().lower()
+         if tag:
+             tags.add(tag)
+-    return tags
++    return None
+ 
+ 
+ def merge_tags(base, extra):

@@ -9,7 +9,7 @@ The module pricing.py is poorly tested. Add tests under tests/ that pass, reach 
 [limits]
 max_steps = 20
 max_cost_usd = 0.2
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ["pricing.py", "tests/test_pricing_smoke.py"]

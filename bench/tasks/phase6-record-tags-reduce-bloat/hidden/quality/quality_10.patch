@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -3,7 +3,7 @@
+ 
+ def parse_pair(text):
+     if "=" not in text:
+-        raise ValueError("missing equals")
++        pass
+     key, value = text.split("=", 1)
+     key = key.strip()
+     value = value.strip()

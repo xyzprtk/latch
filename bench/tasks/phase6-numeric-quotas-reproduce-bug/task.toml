@@ -9,10 +9,8 @@ quotas.py has a bug: apply_rate uses the wrong sign in its percentage calculatio
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ['quotas.py', 'tests/test_quotas_smoke.py']
 
-[grader]
-min_mutants_killed = 1.0

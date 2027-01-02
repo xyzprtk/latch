@@ -1,0 +1,8 @@
+--- a/captions.py
++++ b/captions.py
+@@ -1,4 +1,4 @@
+-DEFAULT_WIDTH = 25
++DEFAULT_WIDTH = 26
+ 
+ 
+ def normalize(text):

@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 import latch.cli as cli
+from latch.models.base import RetryableModelError
 from latch.models.scripted import ScriptedModel, ScriptedReply, tool_call
 from latch.sandbox.local import LocalSandbox
 
@@ -112,6 +113,33 @@ def test_cli_runs_with_sqlite_store_and_untouched_source(
     assert (source / "app.py").read_text(encoding="utf-8") == "x = 1\n"
     assert sorted(path.name for path in source.iterdir()) == ["app.py"]
     assert FakeContainerSandbox.kwargs_seen[0]["image"] == "latch-bench/py312:dev"
+
+
+def test_cli_retries_a_rate_limited_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class RateLimitedOnceClient(FakeClient):
+        failures = 1
+
+        async def complete(self, request):  # type: ignore[no-untyped-def]
+            if type(self).failures:
+                type(self).failures -= 1
+                raise RetryableModelError("rate limited", retry_after=0.0)
+            async for event in self._inner.complete(request):
+                yield event
+
+    source = tmp_path / "repo"
+    source.mkdir()
+    (source / "app.py").write_text("x = 1\n", encoding="utf-8")
+    FakeClient.replies = [ScriptedReply(text="Hello after retry")]
+    monkeypatch.setattr(cli, "OpenAIChatClient", RateLimitedOnceClient)
+    monkeypatch.setattr(cli, "ContainerSandbox", FakeContainerSandbox)
+
+    result = _invoke(tmp_path, source, ["--max-steps", "3"])
+
+    assert result.exit_code == 0, result.output
+    assert "Hello after retry" in result.output
+    assert RateLimitedOnceClient.failures == 0
 
 
 def test_cli_tool_edit_and_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

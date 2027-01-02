@@ -1,0 +1,12 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -98,8 +98,7 @@
+         frame = sys._getframe(1)
+         module = frame.f_globals.get('__name__')
+         if not module or module not in sys.modules:
+-            raise ValueError('Pickleable sentinel objects (with var_name) can only'
+-                             ' be created from top-level module scopes')
++            pass
+         Sentinel.__module__ = module
+ 
+     return Sentinel()

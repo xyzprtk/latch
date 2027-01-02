@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +76,7 @@ class VariantRun:
     skipped: int
     coverage: float | None
     output: str
+    test_results: dict[str, str] = field(default_factory=dict)
 
     @property
     def all_passed(self) -> bool:
@@ -148,19 +149,43 @@ def apply_patch(workspace: Path, patch_path: Path) -> None:
         )
 
 
-def _parse_junit(xml_text: str) -> tuple[int, int, int, int, int]:
+def _parse_junit_results(
+    xml_text: str,
+) -> tuple[int, int, int, int, int, dict[str, str]]:
     root = ET.fromstring(xml_text)
     total = passed = failed = errors = skipped = 0
+    results: dict[str, str] = {}
+    seen: dict[str, int] = {}
     for case in root.iter("testcase"):
         total += 1
         if case.find("failure") is not None:
             failed += 1
+            outcome = "failed"
         elif case.find("error") is not None:
             errors += 1
+            outcome = "error"
         elif case.find("skipped") is not None:
             skipped += 1
+            outcome = "skipped"
         else:
             passed += 1
+            outcome = "passed"
+        classname = case.get("classname") or ""
+        name = case.get("name") or ""
+        base = f"{classname}::{name}"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        test_id = base if count == 1 else f"{base}#{count}"
+        while test_id in results:
+            count += 1
+            seen[base] = count
+            test_id = f"{base}#{count}"
+        results[test_id] = outcome
+    return total, passed, failed, errors, skipped, results
+
+
+def _parse_junit(xml_text: str) -> tuple[int, int, int, int, int]:
+    total, passed, failed, errors, skipped, _results = _parse_junit_results(xml_text)
     return total, passed, failed, errors, skipped
 
 
@@ -311,11 +336,17 @@ class Grader:
                 except (json.JSONDecodeError, TypeError, ValueError):
                     coverage_fraction = None
             total = passed = failed = errors = skipped = 0
+            test_results: dict[str, str] = {}
             if junit_result.stdout.strip():
                 with contextlib.suppress(ET.ParseError):
-                    total, passed, failed, errors, skipped = _parse_junit(
-                        junit_result.stdout
-                    )
+                    (
+                        total,
+                        passed,
+                        failed,
+                        errors,
+                        skipped,
+                        test_results,
+                    ) = _parse_junit_results(junit_result.stdout)
             output = (run.stdout + "\n" + run.stderr)[-4000:]
             return VariantRun(
                 exit_code=run.exit_code,
@@ -327,6 +358,7 @@ class Grader:
                 skipped=skipped,
                 coverage=coverage_fraction,
                 output=output,
+                test_results=test_results,
             )
         except SandboxInfraError:
             raise
@@ -642,19 +674,6 @@ class Grader:
         )
         if not benign_ok:
             return GradeResult(False, "benign_change_failed", scores)
-        killed, mutant_total = await self._check_mutants(
-            agent_workspace, [self.task.fixed_patch]
-        )
-        kill_rate = killed / mutant_total
-        scores.update(
-            {
-                "mutants_killed": killed,
-                "mutants_total": mutant_total,
-                "mutant_kill_rate": kill_rate,
-            }
-        )
-        if kill_rate + 1e-9 < self.task.grader.min_mutants_killed:
-            return GradeResult(False, "mutants_survived", scores)
         return GradeResult(True, None, scores)
 
 

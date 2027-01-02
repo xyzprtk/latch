@@ -365,3 +365,80 @@ def test_build_request_body_sends_reasoning_effort_when_set() -> None:
     body = build_request_body(request)
     assert body["reasoning_effort"] == "max"
     assert "reasoning_effort" not in build_request_body(_request())
+
+
+def test_invalid_tool_arguments_are_sent_as_empty_object_every_time() -> None:
+    bad = ToolCall(
+        id="c1",
+        name="echo",
+        arguments=None,
+        raw_arguments='{"message": "unterminated',
+    )
+    valid = ToolCall(
+        id="c2",
+        name="echo",
+        arguments={"message": "x"},
+        raw_arguments='{"message": "x"}',
+    )
+    array = ToolCall(id="c3", name="echo", arguments=None, raw_arguments="[]")
+    request = ModelRequest(
+        model="m",
+        session_id="s",
+        messages=[
+            SystemMessage(content="sys"),
+            UserMessage(content="hi"),
+            AssistantMessage(tool_calls=[bad, valid, array]),
+        ],
+    )
+    first = build_request_body(request)
+    second = build_request_body(request)
+    assert first == second
+    calls = first["messages"][2]["tool_calls"]
+    assert [call["function"]["arguments"] for call in calls] == [
+        "{}",
+        '{"message": "x"}',
+        "{}",
+    ]
+    assert bad.raw_arguments == '{"message": "unterminated'
+    assert array.raw_arguments == "[]"
+
+
+def test_conversation_start_is_unchanged_after_broken_tool_call() -> None:
+    bad = ToolCall(
+        id="c1",
+        name="echo",
+        arguments=None,
+        raw_arguments='{"message": "unterminated',
+    )
+    assistant = AssistantMessage(tool_calls=[bad])
+    first = build_request_body(
+        ModelRequest(
+            model="m",
+            session_id="s",
+            messages=[
+                SystemMessage(content="sys"),
+                UserMessage(content="hi"),
+                assistant,
+            ],
+        )
+    )
+    second = build_request_body(
+        ModelRequest(
+            model="m",
+            session_id="s",
+            messages=[
+                SystemMessage(content="sys"),
+                UserMessage(content="hi"),
+                assistant,
+                ToolResultMessage(
+                    tool_call_id="c1",
+                    content="Invalid JSON arguments",
+                    is_error=True,
+                ),
+            ],
+        )
+    )
+    first_messages = first["messages"]
+    assert second["messages"][: len(first_messages)] == first_messages
+    assert first_messages[2]["tool_calls"][0]["function"]["arguments"] == "{}"
+    assert bad.raw_arguments == '{"message": "unterminated'

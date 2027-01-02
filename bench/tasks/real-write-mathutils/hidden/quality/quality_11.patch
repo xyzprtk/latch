@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -90,7 +90,7 @@
+     options = sorted(options)
+     i = bisect.bisect_left(options, x)
+     if i == len(options):
+-        raise ValueError("no ceil options greater than or equal to: %r" % x)
++        pass
+     return options[i]
+ 
+ 

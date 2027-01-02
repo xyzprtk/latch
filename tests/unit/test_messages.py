@@ -75,3 +75,21 @@ def test_tool_definition_is_json_serializable() -> None:
     dumped = definition.model_dump(mode="json")
     assert dumped["name"] == "echo"
     assert json.loads(json.dumps(dumped)) == dumped
+
+
+def test_validate_tool_args_shortens_quoted_raw_arguments() -> None:
+    class EchoInput(BaseModel):
+        message: str
+
+    raw = '{"message": "' + "x" * 5000
+    with pytest.raises(ValueError) as exc_info:
+        validate_tool_args(raw, EchoInput)
+    message = str(exc_info.value)
+    assert "Invalid JSON" in message
+    assert len(message) < 250
+    assert "x" * 100 not in message
+
+    with pytest.raises(ValueError) as not_object:
+        validate_tool_args("[" + "1," * 5000 + "1]", EchoInput)
+    assert "JSON object" in str(not_object.value)
+    assert len(str(not_object.value)) < 250

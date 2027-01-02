@@ -120,6 +120,8 @@ class SessionFinishedEvent(EventBase):
     cached_tokens: int
     cost_usd: float
     duration_ms: int
+    cost_incomplete: bool = False
+    provider_wait_s: float = 0.0
 
 
 type Event = Annotated[

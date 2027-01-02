@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -18,7 +18,7 @@
+     tags = set()
+     for part in text.split(","):
+         tag = part.strip().lower()
+-        if tag:
++        if not (tag):
+             tags.add(tag)
+     return tags
+ 

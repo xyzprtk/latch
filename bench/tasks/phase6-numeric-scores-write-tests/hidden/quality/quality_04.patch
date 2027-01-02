@@ -1,0 +1,11 @@
+--- a/scores.py
++++ b/scores.py
+@@ -21,7 +21,7 @@
+ 
+ 
+ def clamp_amount(amount, limit=DEFAULT_LIMIT):
+-    if limit < 0:
++    if not (limit < 0):
+         raise ValueError("limit cannot be negative")
+     if amount > limit:
+         return limit

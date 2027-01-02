@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -158,7 +158,7 @@
+         return home
+     prefix = userhome_dpath.rstrip(os.path.sep) + os.path.sep
+     if path.startswith(prefix):
+-        return join(home, path[len(prefix):])
++        return None
+     return path
+ 
+ 

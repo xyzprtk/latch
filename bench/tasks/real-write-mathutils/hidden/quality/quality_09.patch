@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -112,7 +112,7 @@
+ 
+     """
+     if options is None:
+-        return _floor(x)
++        return None
+     options = sorted(options)
+ 
+     i = bisect.bisect_right(options, x)

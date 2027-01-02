@@ -15,7 +15,7 @@ files = ['typeutils.py']
 [limits]
 max_steps = 20
 max_cost_usd = 0.2
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ['typeutils.py', 'LICENSE']

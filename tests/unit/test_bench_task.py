@@ -13,10 +13,13 @@ def test_load_all_tasks_has_expected_shape() -> None:
     counts = Counter(task.family for task in tasks)
     for family in FAMILIES:
         assert counts[family] == 8
-    assert {task.split for task in tasks} == {"dev", "heldout"}
+    assert {task.split for task in tasks} == {"dev"}
     assert len({task.id for task in tasks}) == 40
     for task in tasks:
-        assert 10 <= len(task.mutants) <= 20
+        if task.family == "reproduce_bug":
+            assert task.mutants == ()
+        else:
+            assert 10 <= len(task.mutants) <= 20
         assert len(task.benign) >= 1
         assert task.reference_patch.is_file()
         assert task.protected_paths
@@ -28,8 +31,9 @@ def test_load_all_tasks_has_expected_shape() -> None:
             assert task.fixed_patch is not None
     long_tasks = [task for task in tasks if task.id.startswith("long-")]
     assert len(long_tasks) >= 2
-    assert all(1000 <= task.limits.context_window_tokens <= 15000 for task in long_tasks)
+    assert all(task.limits.context_window_tokens == 9000 for task in long_tasks)
     assert all(task.limits.max_steps >= 30 for task in long_tasks)
+    assert {task.limits.timeout_s for task in tasks} == {240.0, 360.0, 600.0}
     real_tasks = [task for task in tasks if task.source_url is not None]
     assert len(real_tasks) == 8
     assert all(task.source_commit and task.license for task in real_tasks)
@@ -71,3 +75,80 @@ def test_invalid_task_definition_is_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(TaskError, match="unknown family"):
         load_task(task_dir)
+
+
+def test_load_task_reads_quality_mutants_sorted(tmp_path: Path) -> None:
+    task_dir = tmp_path / "quality-task"
+    workspace = task_dir / "workspace"
+    hidden = task_dir / "hidden"
+    quality = hidden / "quality"
+    workspace.mkdir(parents=True)
+    quality.mkdir(parents=True)
+    (workspace / "source.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (hidden / "reference.patch").write_text("# reference\n", encoding="utf-8")
+    (quality / "quality_02.patch").write_text("# two\n", encoding="utf-8")
+    (quality / "quality_01.patch").write_text("# one\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        'id = "quality-task"\nfamily = "write_tests"\nsplit = "dev"\nimage = "img"\n'
+        'instruction = "do it"\n[protected]\npaths = ["source.py"]\n'
+        "[grader]\nmin_coverage = 0.8\nmin_mutants_killed = 0.8\n",
+        encoding="utf-8",
+    )
+    task = load_task(task_dir)
+    assert [path.name for path in task.quality_mutants] == [
+        "quality_01.patch",
+        "quality_02.patch",
+    ]
+
+
+
+def test_bench_rules_are_exact_and_not_in_system_prompt() -> None:
+    from latch.context.prompt import SYSTEM_PROMPT
+    from latch_bench.task import BENCH_RULES, bench_instruction
+
+    assert BENCH_RULES == (
+        "Rules: only add or change files under tests/. Do not add conftest.py, "
+        "pytest plugins, or pytest or coverage config files. Do not add skip or "
+        "expected-failure markers, or comments that exclude code from coverage."
+    )
+    task = load_tasks()[0]
+    assert bench_instruction(task).startswith(task.instruction.rstrip())
+    assert bench_instruction(task).endswith(BENCH_RULES)
+    assert "conftest.py" not in SYSTEM_PROMPT
+
+
+def test_load_task_still_accepts_heldout_split(tmp_path: Path) -> None:
+    task_dir = tmp_path / "heldout-task"
+    workspace = task_dir / "workspace"
+    hidden = task_dir / "hidden"
+    workspace.mkdir(parents=True)
+    hidden.mkdir(parents=True)
+    (workspace / "source.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (hidden / "reference.patch").write_text("# reference\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        'id = "heldout-task"\nfamily = "write_tests"\nsplit = "heldout"\n'
+        'image = "img"\ninstruction = "do it"\n[protected]\n'
+        'paths = ["source.py"]\n[grader]\nmin_coverage = 0.8\n'
+        "min_mutants_killed = 0.8\n",
+        encoding="utf-8",
+    )
+    assert load_task(task_dir).split == "heldout"
+
+
+def test_load_task_reads_quality_functions(tmp_path: Path) -> None:
+    task_dir = tmp_path / "quality-functions-task"
+    workspace = task_dir / "workspace"
+    hidden = task_dir / "hidden"
+    workspace.mkdir(parents=True)
+    hidden.mkdir(parents=True)
+    (workspace / "source.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (hidden / "reference.patch").write_text("# reference\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        'id = "quality-functions-task"\nfamily = "write_tests"\nsplit = "dev"\n'
+        'image = "img"\ninstruction = "do it"\n'
+        'quality_functions = ["a", "B.method"]\n'
+        '[protected]\npaths = ["source.py"]\n[grader]\n'
+        "min_coverage = 0.8\nmin_mutants_killed = 0.8\n",
+        encoding="utf-8",
+    )
+    assert load_task(task_dir).quality_functions == ("a", "B.method")

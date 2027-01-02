@@ -1,0 +1,10 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -21,6 +21,6 @@
+ def clamp_discount(percent):
+     if percent < 0:
+         return 0
+-    if percent > 50:
++    if not (percent > 50):
+         return 50
+     return percent

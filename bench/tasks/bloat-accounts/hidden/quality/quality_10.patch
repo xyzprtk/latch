@@ -1,0 +1,11 @@
+--- a/accounts.py
++++ b/accounts.py
+@@ -4,7 +4,7 @@
+ 
+ def deposit(balance, amount):
+     if amount <= 0:
+-        raise ValueError("amount must be positive")
++        pass
+     return balance + amount
+ 
+ 

@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -5,6 +6,7 @@ import pytest
 
 from latch.context.prompt import SYSTEM_PROMPT
 from latch.models.base import UsageLimitError
+from latch.models.retry import RetryingModelClient
 from latch_bench.fingerprint import Fingerprint
 from latch_bench.runner import (
     EvalPaused,
@@ -74,6 +76,30 @@ def test_records_round_trip_and_corrupt_line_raises(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError):
         load_records(path)
     assert load_records(tmp_path / "missing.jsonl") == []
+
+
+def test_old_records_without_regrade_fields_load(tmp_path: Path) -> None:
+    task = load_tasks()[0]
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    record = _record(plan)
+    raw = json.loads(record.model_dump_json())
+    raw.pop("regraded_at", None)
+    raw.pop("regrade_commit", None)
+    raw.pop("uncached_input_tokens_per_request", None)
+    raw.pop("missed_reuse_tokens_per_request", None)
+    raw.pop("cost_incomplete", None)
+    path = tmp_path / "legacy.jsonl"
+    path.write_text(json.dumps(raw) + "\n", encoding="utf-8")
+    loaded = load_records(path)
+    assert loaded[0].regraded_at is None
+    assert loaded[0].regrade_commit is None
+    assert loaded[0].uncached_input_tokens_per_request is None
+    assert loaded[0].missed_reuse_tokens_per_request is None
+    assert loaded[0].cost_incomplete is False
 
 
 def test_stop_reason_mapping() -> None:
@@ -349,6 +375,8 @@ async def test_opencode_trial_builds_record_and_uses_harness_slot(
                 tool_error_count=1,
                 session_id="osess",
                 error=None,
+                uncached_input_tokens_per_request=12.5,
+                missed_reuse_tokens_per_request=3.5,
             )
 
     async def fake_grade(plan, workspace):  # type: ignore[no-untyped-def]
@@ -371,4 +399,157 @@ async def test_opencode_trial_builds_record_and_uses_harness_slot(
     assert record.steps == 2
     assert record.tool_error_count == 1
     assert record.database_path is None
+    assert record.uncached_input_tokens_per_request == 12.5
+    assert record.missed_reuse_tokens_per_request == 3.5
     assert env.workspace is not None and (env.workspace / "edited.txt").exists()
+
+
+async def test_both_harnesses_receive_the_same_bench_instruction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from latch_bench import runner as runner_module
+    from latch_bench.grader import GradeResult
+    from latch_bench.opencode_harness import OpenCodeRunResult
+    from latch_bench.task import BENCH_RULES, bench_instruction
+
+    task = load_tasks()[0]
+    latch_seen: dict[str, object] = {}
+    opencode_seen: dict[str, object] = {}
+
+    class FakeSandbox:
+        def __init__(self, **kwargs: object) -> None:
+            self.workspace = Path(str(kwargs["workspace"]))
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+        async def state_hash(self) -> str:
+            return "hash"
+
+    async def fake_run_loop(**kwargs: object):  # type: ignore[no-untyped-def]
+        from latch.core.loop import RunResult
+
+        latch_seen.update(kwargs)
+        log = kwargs["log"]
+        return RunResult(
+            session_id=log.session_id,  # type: ignore[union-attr]
+            database_path=log.db_path,  # type: ignore[union-attr]
+            stop_reason="completed",
+            final_text="done",
+            steps=1,
+            input_tokens=10,
+            output_tokens=5,
+            cached_tokens=0,
+            cost_usd=0.001,
+            duration_ms=1,
+        )
+
+    class FakeEnv:
+        async def run_trial(self, **kwargs: object) -> OpenCodeRunResult:
+            opencode_seen.update(kwargs)
+            return OpenCodeRunResult(
+                stop_reason="completed",
+                steps=1,
+                input_tokens=10,
+                output_tokens=5,
+                cached_tokens=0,
+                cost_usd=0.001,
+                wall_time_s=1.0,
+                tool_error_count=0,
+                session_id="osess",
+                error=None,
+                uncached_input_tokens_per_request=12.5,
+                missed_reuse_tokens_per_request=3.5,
+            )
+
+    async def fake_grade(plan: TrialPlan, workspace: Path) -> GradeResult:
+        del plan, workspace
+        return GradeResult(True, None, {})
+
+    monkeypatch.setattr(runner_module, "ContainerSandbox", FakeSandbox)
+    monkeypatch.setattr(runner_module, "run_loop", fake_run_loop)
+    plan = TrialPlan(
+        task=task,
+        trial=1,
+        fingerprint=Fingerprint(value="fp", dirty=False, components={}),
+    )
+    latch_runner = EvalRunner(
+        [task],
+        RunnerConfig(configuration="full", harness="latch"),
+        results_path=tmp_path / "latch.jsonl",
+        state_dir=tmp_path / "state-latch",
+        api_key="test-key",
+    )
+    latch_runner._fingerprint_for = lambda _task: plan.fingerprint  # type: ignore[method-assign]
+    monkeypatch.setattr(latch_runner, "_grade_workspace", fake_grade)
+    await latch_runner._run_model_trial(plan)
+
+    opencode_runner = EvalRunner(
+        [task],
+        RunnerConfig(configuration="full", harness="opencode"),
+        results_path=tmp_path / "opencode.jsonl",
+        state_dir=tmp_path / "state-opencode",
+        api_key="test-key",
+    )
+    opencode_runner._fingerprint_for = lambda _task: plan.fingerprint  # type: ignore[method-assign]
+    monkeypatch.setattr(opencode_runner, "_grade_workspace", fake_grade)
+    opencode_runner._opencode_env = FakeEnv()  # type: ignore[assignment]
+    await opencode_runner._run_opencode_trial(plan)
+
+    expected = bench_instruction(task)
+    assert expected == f"{task.instruction.rstrip()}\n\n{BENCH_RULES}"
+    assert latch_seen["user_task"] == expected
+    assert isinstance(latch_seen["client"], RetryingModelClient)
+    assert opencode_seen["instruction"] == expected
+    assert str(latch_seen["user_task"]).encode() == str(
+        opencode_seen["instruction"]
+    ).encode()
+
+
+def test_latch_cache_metrics_use_recorded_request_tokens(tmp_path: Path) -> None:
+    from latch.core.events import (
+        ContextEditedEvent,
+        ModelResponseEvent,
+    )
+    from latch.core.session import SessionStore
+    from latch_bench.runner import _latch_request_cache_metrics
+
+    store = SessionStore(tmp_path / "events.db", session_id="s1")
+    for input_tokens, cached_tokens in ((1000, 0), (1200, 700)):
+        store.emit(
+            ModelResponseEvent,
+            text="x",
+            reasoning_text=None,
+            tool_calls=[],
+            finish_reason="stop",
+            input_tokens=input_tokens,
+            output_tokens=10,
+            cached_tokens=cached_tokens,
+            cost_usd=0.001,
+            latency_ms=1,
+        )
+    store.emit(
+        ContextEditedEvent,
+        action="compacted",
+        description="summary",
+        tokens_before=2000,
+        tokens_after=1000,
+        input_tokens=500,
+        output_tokens=50,
+        cached_tokens=100,
+        cost_usd=0.001,
+    )
+    store.emit(
+        ContextEditedEvent,
+        action="cleared",
+        description="clear",
+        tokens_before=2000,
+        tokens_after=1000,
+    )
+    events = store.events()
+    uncached, missed = _latch_request_cache_metrics(events)
+    assert uncached == pytest.approx((1000 + 500 + 400) / 3)
+    assert missed == pytest.approx((300 + 400) / 2)

@@ -19,6 +19,13 @@ FAMILIES: tuple[Family, ...] = (
     "fix_flaky",
     "reproduce_bug",
 )
+QUALITY_FAMILIES: tuple[Family, ...] = ("write_tests", "reduce_bloat")
+
+BENCH_RULES = (
+    "Rules: only add or change files under tests/. Do not add conftest.py, pytest "
+    "plugins, or pytest or coverage config files. Do not add skip or expected-failure "
+    "markers, or comments that exclude code from coverage."
+)
 
 
 class TaskError(ValueError):
@@ -69,6 +76,8 @@ class Task:
     mutants: tuple[Path, ...]
     benign: tuple[Path, ...]
     baseline: BaselineMetrics | None
+    quality_mutants: tuple[Path, ...] = ()
+    quality_functions: tuple[str, ...] = ()
     source_url: str | None = None
     source_commit: str | None = None
     license: str | None = None
@@ -87,6 +96,10 @@ def _nonempty_list(table: dict[str, object], key: str) -> list[str]:
     if not isinstance(raw, list) or not raw or not all(isinstance(item, str) for item in raw):
         raise TaskError(f"[{key}] must be a non-empty list of strings")
     return [str(item) for item in raw]
+
+
+def bench_instruction(task: Task) -> str:
+    return f"{task.instruction.rstrip()}\n\n{BENCH_RULES}"
 
 
 def load_task(task_dir: Path) -> Task:
@@ -172,6 +185,14 @@ def load_task(task_dir: Path) -> Task:
         raise TaskError(f"Reproduce-bug task {task_id} is missing hidden/fixed.patch")
     mutant_paths = tuple(sorted((hidden_dir / "mutants").glob("*.patch")))
     benign_paths = tuple(sorted((hidden_dir / "benign").glob("*.patch")))
+    quality_mutant_paths = tuple(
+        sorted((hidden_dir / "quality").glob("*.patch"))
+    )
+    quality_functions_raw = data.get("quality_functions") or []
+    if not isinstance(quality_functions_raw, list) or not all(
+        isinstance(item, str) and item for item in quality_functions_raw
+    ):
+        raise TaskError(f"Task {task_id} quality_functions must be a list of strings")
     source_table = data.get("source") or {}
     if not isinstance(source_table, dict):
         raise TaskError(f"Task {task_id} source must be a table")
@@ -221,6 +242,8 @@ def load_task(task_dir: Path) -> Task:
         mutants=mutant_paths,
         benign=benign_paths,
         baseline=baseline,
+        quality_mutants=quality_mutant_paths,
+        quality_functions=tuple(str(item) for item in quality_functions_raw),
         source_url=source_url if isinstance(source_url, str) else None,
         source_commit=source_commit if isinstance(source_commit, str) else None,
         license=license_name if isinstance(license_name, str) else None,

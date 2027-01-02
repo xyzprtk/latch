@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -128,7 +128,7 @@
+     # Recombine into new path
+     new_fname = ''.join((prefix, base, suffix, ext))
+     newpath = join(dpath, new_fname)
+-    return newpath
++    return None
+ 
+ 
+ def shrinkuser(path, home='~'):

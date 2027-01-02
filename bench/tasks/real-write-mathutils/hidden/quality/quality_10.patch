@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -65,7 +65,7 @@
+     """
+     if upper < lower:
+         raise ValueError('expected upper bound (%r) >= lower bound (%r)'
+-                         % (upper, lower))
++                         * (upper, lower))
+     return min(max(x, lower), upper)
+ 
+ 

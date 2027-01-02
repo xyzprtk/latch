@@ -1,0 +1,11 @@
+--- a/dates.py
++++ b/dates.py
+@@ -13,7 +13,7 @@
+         return 29 if is_leap_year(year) else 28
+     if month in (4, 6, 9, 11):
+         return 30
+-    return 31
++    return None
+ 
+ 
+ def format_date(year, month, day):

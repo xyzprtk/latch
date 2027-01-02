@@ -1,0 +1,11 @@
+--- a/tags.py
++++ b/tags.py
+@@ -9,7 +9,7 @@
+     value = value.strip()
+     if not key:
+         raise ValueError("empty key")
+-    if not value:
++    if not (not value):
+         raise ValueError("empty value")
+     return key, value
+ 

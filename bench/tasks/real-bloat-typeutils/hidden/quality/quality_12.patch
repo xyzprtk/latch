@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -95,7 +95,7 @@
+             return self
+ 
+     if var_name:
+-        frame = sys._getframe(1)
++        frame = sys._getframe(2)
+         module = frame.f_globals.get('__name__')
+         if not module or module not in sys.modules:
+             raise ValueError('Pickleable sentinel objects (with var_name) can only'

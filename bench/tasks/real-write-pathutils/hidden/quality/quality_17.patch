@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -121,7 +121,7 @@
+     # Replace parts with specified augmentations
+     if dpath is None:
+         dpath = orig_dpath
+-    if ext is None:
++    if not (ext is None):
+         ext = orig_ext
+     if base is None:
+         base = orig_base

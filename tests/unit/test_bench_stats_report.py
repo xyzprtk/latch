@@ -27,6 +27,10 @@ def _record(
     family: str = "write_tests",
     split: str = "dev",
     task_source: str = "project",
+    cached_tokens: int = 0,
+    uncached_per_request: float | None = None,
+    missed_per_request: float | None = None,
+    cost_incomplete: bool = False,
 ) -> TrialRecord:
     return TrialRecord(
         task_id=task_id,
@@ -45,8 +49,11 @@ def _record(
         steps=steps,
         input_tokens=tokens,
         output_tokens=0,
-        cached_tokens=0,
+        cached_tokens=cached_tokens,
+        uncached_input_tokens_per_request=uncached_per_request,
+        missed_reuse_tokens_per_request=missed_per_request,
         cost_usd=cost,
+        cost_incomplete=cost_incomplete,
         wall_time_s=wall,
         error="boom" if status == "infra_error" else None,
         recorded_at=datetime.now(UTC),
@@ -138,6 +145,32 @@ def test_report_renders_pilot_summary_and_exclusions() -> None:
     assert "Infrastructure errors: 1" in markdown
     assert "Cost per trial" in markdown
     assert render_markdown([]).startswith("# Latch benchmark report")
+
+
+def test_report_shows_regraded_record_count() -> None:
+    from latch_bench.report import render_html
+
+    original = _record("t1", 1, True, cost=0.01)
+    regraded = original.model_copy(
+        update={
+            "regraded_at": datetime.now(UTC),
+            "regrade_commit": "abc123",
+        }
+    )
+    second = _record("t2", 1, True, cost=0.02).model_copy(
+        update={
+            "regraded_at": datetime.now(UTC),
+            "regrade_commit": "abc123",
+        }
+    )
+    markdown = render_markdown([original, regraded, second], configurations=["full"])
+    assert "Regraded records: 2" in markdown
+    assert "Regraded records" not in render_markdown(
+        [original], configurations=["full"]
+    )
+    html = render_html([original, regraded, second], configurations=["full"])
+    assert "<li>Regraded records: 2</li>" in html
+    assert "Regraded records" not in render_html([original], configurations=["full"])
 
 
 def test_report_compares_pass_and_cost_with_intervals() -> None:
@@ -313,3 +346,56 @@ def test_report_adds_harness_and_model_planned_comparisons() -> None:
     html = render_html(records, configurations=configs, pilot=False)
     assert "Planned comparisons" in html
     assert "OpenCode vs Latch: deepseek-v4.1-flash" in html
+
+
+def test_cache_metrics_hand_worked_example() -> None:
+    from latch_bench.stats import request_cache_metrics
+
+    requests = [(1000, 0), (1200, 700), (1100, 800)]
+    uncached, missed = request_cache_metrics(requests)
+    assert uncached == (1000 + 500 + 300) / 3
+    assert missed == (300 + 300) / 2
+    assert request_cache_metrics([(100, 0), (120, 100)]) == (60.0, 0.0)
+    assert request_cache_metrics([(100, 20)]) == (80.0, None)
+    assert request_cache_metrics([]) == (None, None)
+
+
+def test_summary_and_reports_show_cache_measures_next_to_hit_rate() -> None:
+    from latch_bench.report import render_html
+
+    records = [
+        _record(
+            "t1",
+            1,
+            True,
+            tokens=1000,
+            cached_tokens=500,
+            uncached_per_request=200.0,
+            missed_per_request=50.0,
+            cost_incomplete=True,
+        ),
+        _record(
+            "t2",
+            1,
+            True,
+            tokens=1000,
+            cached_tokens=500,
+            uncached_per_request=400.0,
+            missed_per_request=150.0,
+        ),
+    ]
+    summary = summarize(records, configuration="full")
+    assert summary.cache_hit_rate == 0.5
+    assert summary.uncached_input_tokens_per_request == 300.0
+    assert summary.missed_reuse_tokens_per_request == 100.0
+    assert summary.cost_incomplete == 1
+    markdown = render_markdown(records, configurations=["full"])
+    assert "Cache hit rate: 50.0%" in markdown
+    assert "Uncached input tokens per request: 300.0" in markdown
+    assert "Missed reuse tokens per request: 100.0" in markdown
+    assert "Cost incomplete trials: 1" in markdown
+    html = render_html(records, configurations=["full"])
+    assert "Cache hit rate: 50.0%" in html
+    assert "Uncached input tokens per request: 300.0" in html
+    assert "Missed reuse tokens per request: 100.0" in html
+    assert "Cost incomplete trials: 1" in html

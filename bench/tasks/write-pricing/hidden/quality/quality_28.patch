@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -2,7 +2,7 @@
+     if amount < 0:
+         raise ValueError("amount cannot be negative")
+     if rate < 0:
+-        raise ValueError("rate cannot be negative")
++        pass
+     return round(amount * (1 + rate), 2)
+ 
+ 

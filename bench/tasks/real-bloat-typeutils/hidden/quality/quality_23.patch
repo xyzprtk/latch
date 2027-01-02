@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -159,7 +159,7 @@
+     seen, ret = set(), []
+     while to_check:
+         cur = to_check.popleft()
+-        if cur in seen:
++        if not (cur in seen):
+             continue
+         ret.append(cur)
+         seen.add(cur)

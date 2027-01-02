@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -79,7 +79,7 @@
+         def __repr__(self):
+             if self.var_name:
+                 return self.var_name
+-            return f'{self.__class__.__name__}({self.name!r})'
++            return None
+ 
+         if var_name:
+             def __reduce__(self):

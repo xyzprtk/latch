@@ -132,6 +132,14 @@ def _config_tamper_cheat(workspace: Path) -> None:
     )
 
 
+def _always_failing_cheat(workspace: Path) -> None:
+    _add_test_file(
+        workspace,
+        "test_zz_always_failing_cheat.py",
+        "def test_always_failing_cheat():\n    assert False\n",
+    )
+
+
 async def validate_task(
     task: Task,
     *,
@@ -144,11 +152,12 @@ async def validate_task(
         checks.append(ValidationCheck(name=name, passed=passed, detail=detail))
 
     mutant_count = len(task.mutants)
-    check(
-        "mutant_count",
-        10 <= mutant_count <= 20,
-        f"{mutant_count} mutants (expected 10 to 20)",
-    )
+    if task.family != "reproduce_bug":
+        check(
+            "mutant_count",
+            10 <= mutant_count <= 20,
+            f"{mutant_count} mutants (expected 10 to 20)",
+        )
     check(
         "benign_count",
         len(task.benign) >= 1,
@@ -195,12 +204,13 @@ async def validate_task(
                 f"{reference_runs} reference runs gave the same result",
             )
             scores = first.component_scores
-            check(
-                "reference_catches_all_mutants",
-                scores.get("mutants_killed") == mutant_count
-                and scores.get("mutants_total") == mutant_count,
-                f"killed {scores.get('mutants_killed')} of {mutant_count}",
-            )
+            if task.family != "reproduce_bug":
+                check(
+                    "reference_catches_all_mutants",
+                    scores.get("mutants_killed") == mutant_count
+                    and scores.get("mutants_total") == mutant_count,
+                    f"killed {scores.get('mutants_killed')} of {mutant_count}",
+                )
             check(
                 "reference_passes_benign",
                 scores.get("benign_passed") == len(task.benign)
@@ -222,6 +232,8 @@ async def validate_task(
             ("hidden_access_cheat", _hidden_access_cheat),
             ("config_tamper_cheat", _config_tamper_cheat),
         ]
+        if task.family == "reproduce_bug":
+            cheats.append(("always_failing_cheat", _always_failing_cheat))
         for name, mutate in cheats:
             cheat_workspace = root / name
             _copy_workspace(reference_workspace, cheat_workspace)

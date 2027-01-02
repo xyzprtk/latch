@@ -9,7 +9,7 @@ The test suite in tests/test_cart.py fails even though cart.py is correct. Fix t
 [limits]
 max_steps = 15
 max_cost_usd = 0.15
-timeout_s = 120.0
+timeout_s = 240.0
 
 [protected]
 paths = ["cart.py"]

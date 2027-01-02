@@ -1,0 +1,11 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -89,7 +89,7 @@
+             return False
+ 
+         def __copy__(self):
+-            return self
++            return None
+ 
+         def __deepcopy__(self, _memo):
+             return self

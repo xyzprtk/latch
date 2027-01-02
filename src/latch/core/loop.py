@@ -6,6 +6,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,8 @@ class RunResult:
     cached_tokens: int
     cost_usd: float
     duration_ms: int
+    cost_incomplete: bool = False
+    provider_wait_s: float = 0.0
 
 
 @dataclass
@@ -176,6 +179,7 @@ async def _summarize_history(
     session_id: str,
     max_output_tokens: int | None,
     reasoning_effort: str | None = None,
+    on_provider_wait: Callable[[float], None],
 ) -> _SummaryOutcome:
     request = build_summary_request(
         model=model,
@@ -196,6 +200,8 @@ async def _summarize_history(
                 usage = None
                 reported_cost = None
                 finish_reason = None
+            elif isinstance(event, AttemptFailed):
+                on_provider_wait(event.delay_s)
             elif isinstance(event, TextDelta):
                 text_parts.append(event.text)
             elif isinstance(event, UsageReported):
@@ -330,6 +336,10 @@ async def run_loop(
     snapshot = dict(config_snapshot or {})
     policy = permissions or PermissionPolicy.headless()
     context = ContextManager(context_config)
+    if max_output_tokens is not None:
+        max_output_tokens = min(
+            max_output_tokens, context.config.window_tokens // 4
+        )
     changed_files: set[str] = set()
     tests_run: list[str] = []
     failure_window: deque[tuple[str, str, str]] = deque(maxlen=DOOM_LOOP_WINDOW)
@@ -346,9 +356,20 @@ async def run_loop(
     tool_definitions = tools.definitions()
     started_at = clock()
     budget = BudgetState(started_at=started_at)
+
+    def remaining_time() -> float:
+        return limits.max_time_s - (clock() - budget.started_at)
+
+    def pause_deadline(deadline: asyncio.Timeout, delay_s: float) -> None:
+        budget.started_at += delay_s
+        when = deadline.when()
+        if when is not None:
+            deadline.reschedule(when + delay_s)
+
     stop_reason: StopReason = "completed"
     final_text = ""
     pending_error: UsageLimitError | None = None
+    cost_incomplete = False
     empty_replies = 0
 
     existing_events = log.events() if resume else []
@@ -428,15 +449,34 @@ async def run_loop(
             split = context.compaction_split(messages)
             if split is not None:
                 start_index, older_messages = split
+                remaining = remaining_time()
+                if remaining <= 0:
+                    stop_reason = "max_time"
+                    break
                 try:
-                    summary_outcome = await _summarize_history(
-                        client=client,
-                        model=model,
-                        older_messages=older_messages,
-                        session_id=log.session_id,
-                        max_output_tokens=max_output_tokens,
-                        reasoning_effort=reasoning_effort,
+                    async with asyncio.timeout(remaining) as deadline:
+                        summary_outcome = await _summarize_history(
+                            client=client,
+                            model=model,
+                            older_messages=older_messages,
+                            session_id=log.session_id,
+                            max_output_tokens=max_output_tokens,
+                            reasoning_effort=reasoning_effort,
+                            on_provider_wait=partial(pause_deadline, deadline),
+                        )
+                except TimeoutError:
+                    log.emit(
+                        ErrorEvent,
+                        kind="max_time",
+                        message=(
+                            "Deadline reached during context summary; "
+                            "partial summary dropped"
+                        ),
+                        retried=False,
                     )
+                    stop_reason = "max_time"
+                    cost_incomplete = True
+                    break
                 except UsageLimitError as exc:
                     log.emit(ErrorEvent, kind="usage_limit", message=str(exc), retried=False)
                     stop_reason = "infra_error"
@@ -495,6 +535,9 @@ async def run_loop(
         if budget.cost_usd >= limits.max_cost_usd:
             stop_reason = "max_cost"
             break
+        if remaining_time() <= 0:
+            stop_reason = "max_time"
+            break
         if (
             context.estimated_request_tokens(messages, tool_definitions, max_output_tokens)
             > context.config.window_tokens
@@ -525,55 +568,67 @@ async def run_loop(
         context_recovery_continue = False
 
         try:
-            async for event in client.complete(request):
-                if isinstance(event, AttemptStarted):
-                    attempt = event.attempt
-                    state = _AttemptState()
-                    attempt_started_at = clock()
-                    log.emit(
-                        ModelRequestEvent,
-                        model=model,
-                        message_count=len(messages),
-                        estimated_input_tokens=request_token_estimate,
-                        attempt=attempt,
-                    )
-                    continue
-                if attempt == 0:
-                    attempt = 1
-                    attempt_started_at = clock()
-                    log.emit(
-                        ModelRequestEvent,
-                        model=model,
-                        message_count=len(messages),
-                        estimated_input_tokens=request_token_estimate,
-                        attempt=1,
-                    )
-                if isinstance(event, AttemptFailed):
-                    log.emit(
-                        ErrorEvent,
-                        kind=event.kind,
-                        message=event.message,
-                        retried=event.retried,
-                    )
-                elif isinstance(event, TextDelta):
-                    state.text.append(event.text)
-                    if on_text is not None:
-                        on_text(event.text)
-                elif isinstance(event, ReasoningDelta):
-                    state.reasoning.append(event.text)
-                elif isinstance(event, ToolCallDelta):
-                    fragment = state.tools.setdefault(event.index, _ToolFragments())
-                    if event.id:
-                        fragment.id = event.id
-                    if event.name:
-                        fragment.name += event.name
-                    if event.arguments:
-                        fragment.arguments += event.arguments
-                elif isinstance(event, UsageReported):
-                    state.usage = event.usage
-                    state.reported_cost = event.cost_usd
-                elif isinstance(event, Finished):
-                    state.finish_reason = event.finish_reason
+            async with asyncio.timeout(remaining_time()) as deadline:
+                async for event in client.complete(request):
+                    if isinstance(event, AttemptStarted):
+                        attempt = event.attempt
+                        state = _AttemptState()
+                        attempt_started_at = clock()
+                        log.emit(
+                            ModelRequestEvent,
+                            model=model,
+                            message_count=len(messages),
+                            estimated_input_tokens=request_token_estimate,
+                            attempt=attempt,
+                        )
+                        continue
+                    if attempt == 0:
+                        attempt = 1
+                        attempt_started_at = clock()
+                        log.emit(
+                            ModelRequestEvent,
+                            model=model,
+                            message_count=len(messages),
+                            estimated_input_tokens=request_token_estimate,
+                            attempt=1,
+                        )
+                    if isinstance(event, AttemptFailed):
+                        pause_deadline(deadline, event.delay_s)
+                        log.emit(
+                            ErrorEvent,
+                            kind=event.kind,
+                            message=event.message,
+                            retried=event.retried,
+                        )
+                    elif isinstance(event, TextDelta):
+                        state.text.append(event.text)
+                        if on_text is not None:
+                            on_text(event.text)
+                    elif isinstance(event, ReasoningDelta):
+                        state.reasoning.append(event.text)
+                    elif isinstance(event, ToolCallDelta):
+                        fragment = state.tools.setdefault(event.index, _ToolFragments())
+                        if event.id:
+                            fragment.id = event.id
+                        if event.name:
+                            fragment.name += event.name
+                        if event.arguments:
+                            fragment.arguments += event.arguments
+                    elif isinstance(event, UsageReported):
+                        state.usage = event.usage
+                        state.reported_cost = event.cost_usd
+                    elif isinstance(event, Finished):
+                        state.finish_reason = event.finish_reason
+        except TimeoutError:
+            log.emit(
+                ErrorEvent,
+                kind="max_time",
+                message="Deadline reached during model request; partial reply dropped",
+                retried=False,
+            )
+            stop_reason = "max_time"
+            cost_incomplete = True
+            break
         except asyncio.CancelledError:
             log.emit(
                 ErrorEvent,
@@ -647,7 +702,12 @@ async def run_loop(
         budget.cached_tokens += usage.cached_tokens
         budget.cost_usd += cost
 
-        if state.finish_reason == "length":
+        cut_off = state.finish_reason == "length" or (
+            max_output_tokens is not None
+            and usage.output_tokens >= max_output_tokens
+            and any(call.arguments is None for call in tool_calls)
+        )
+        if cut_off:
             log.emit(
                 ModelResponseEvent,
                 text=assistant_content,
@@ -717,6 +777,7 @@ async def run_loop(
         sandbox_failed = False
         doom_stop = False
         cancelled_stop = False
+        timed_out_stop = False
         for call_index, call in enumerate(tool_calls):
             log.emit(
                 ToolStartedEvent,
@@ -758,9 +819,41 @@ async def run_loop(
                         )
                 if blocked is not None:
                     tool_result = ToolResult(content=blocked, is_error=True)
+                elif remaining_time() <= 0:
+                    log.emit(
+                        ErrorEvent,
+                        kind="max_time",
+                        message="Deadline reached before tool call; tool not started",
+                        retried=False,
+                    )
+                    stop_reason = "max_time"
+                    timed_out_stop = True
+                    tool_result = ToolResult(
+                        content=(
+                            "Interrupted: the time limit was reached before this tool ran."
+                        ),
+                        is_error=True,
+                    )
                 else:
                     try:
-                        tool_result = await tool.run(args, tool_context)
+                        async with asyncio.timeout(remaining_time()):
+                            tool_result = await tool.run(args, tool_context)
+                    except TimeoutError:
+                        log.emit(
+                            ErrorEvent,
+                            kind="max_time",
+                            message="Deadline reached during tool call; tool stopped",
+                            retried=False,
+                        )
+                        stop_reason = "max_time"
+                        timed_out_stop = True
+                        tool_result = ToolResult(
+                            content=(
+                                "Interrupted: the time limit was reached "
+                                "before this tool finished."
+                            ),
+                            is_error=True,
+                        )
                     except asyncio.CancelledError:
                         log.emit(
                             ErrorEvent,
@@ -802,7 +895,12 @@ async def run_loop(
                     changed_files.add(path_value)
             if call.name == "run_tests" and tool_result.content:
                 tests_run.append(tool_result.content.splitlines()[0][:120])
-            if doom_loop_enabled and not sandbox_failed and not cancelled_stop:
+            if (
+                doom_loop_enabled
+                and not sandbox_failed
+                and not cancelled_stop
+                and not timed_out_stop
+            ):
                 new_workspace_hash = await sandbox.state_hash()
                 if new_workspace_hash != current_workspace_hash:
                     current_workspace_hash = new_workspace_hash
@@ -855,16 +953,20 @@ async def run_loop(
                     truncated=tool_result.truncated,
                 )
             )
-            if sandbox_failed or cancelled_stop:
-                for remaining in tool_calls[call_index + 1 :]:
+            if sandbox_failed or cancelled_stop or timed_out_stop:
+                for remaining_call in tool_calls[call_index + 1 :]:
                     if cancelled_stop:
                         result_text = "Interrupted: the run was cancelled before this tool ran."
+                    elif timed_out_stop:
+                        result_text = (
+                            "Interrupted: the time limit was reached before this tool ran."
+                        )
                     else:
                         result_text = "Interrupted: sandbox stopped before this tool ran."
                     log.emit(
                         ToolFinishedEvent,
-                        tool_call_id=remaining.id,
-                        name=remaining.name,
+                        tool_call_id=remaining_call.id,
+                        name=remaining_call.name,
                         result=result_text,
                         duration_ms=0,
                         is_error=True,
@@ -872,17 +974,18 @@ async def run_loop(
                     )
                     messages.append(
                         ToolResultMessage(
-                            tool_call_id=remaining.id,
+                            tool_call_id=remaining_call.id,
                             content=result_text,
                             is_error=True,
                             truncated=False,
                         )
                     )
                 break
-        if sandbox_failed or doom_stop or cancelled_stop:
+        if sandbox_failed or doom_stop or cancelled_stop or timed_out_stop:
             break
 
     duration_ms = int(max(0.0, (clock() - started_at) * 1000))
+    provider_wait_s = budget.started_at - started_at
     log.emit(
         SessionFinishedEvent,
         stop_reason=stop_reason,
@@ -892,6 +995,8 @@ async def run_loop(
         cached_tokens=budget.cached_tokens,
         cost_usd=budget.cost_usd,
         duration_ms=duration_ms,
+        cost_incomplete=cost_incomplete,
+        provider_wait_s=provider_wait_s,
     )
     run_result = RunResult(
         session_id=log.session_id,
@@ -904,6 +1009,8 @@ async def run_loop(
         cached_tokens=budget.cached_tokens,
         cost_usd=budget.cost_usd,
         duration_ms=duration_ms,
+        cost_incomplete=cost_incomplete,
+        provider_wait_s=provider_wait_s,
     )
     if pending_error is not None:
         raise pending_error

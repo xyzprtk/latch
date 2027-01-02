@@ -1,0 +1,8 @@
+--- a/typeutils.py
++++ b/typeutils.py
+@@ -177,4 +177,4 @@
+         self.fn = fn
+ 
+     def __get__(self, instance, cls):
+-        return self.fn(cls)
++        return None

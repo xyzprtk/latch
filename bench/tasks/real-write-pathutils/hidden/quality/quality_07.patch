@@ -1,0 +1,11 @@
+--- a/pathutils.py
++++ b/pathutils.py
+@@ -155,7 +155,7 @@
+     path = normpath(path)
+     userhome_dpath = normpath(expanduser('~'))
+     if path == userhome_dpath:
+-        return home
++        return None
+     prefix = userhome_dpath.rstrip(os.path.sep) + os.path.sep
+     if path.startswith(prefix):
+         return join(home, path[len(prefix):])

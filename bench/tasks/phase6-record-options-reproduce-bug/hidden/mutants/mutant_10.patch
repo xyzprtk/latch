@@ -1,8 +1,0 @@
---- a/options.py
-+++ b/options.py
-@@ -1,4 +1,4 @@
--DEFAULT_PREFIX = "opt_"
-+DEFAULT_PREFIX = "changed_opt_"
- 
- 
- def parse_pair(text):

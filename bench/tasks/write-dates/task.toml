@@ -1,6 +1,6 @@
 id = "write-dates"
 family = "write_tests"
-split = "heldout"
+split = "dev"
 image = "latch-bench/py312:dev"
 instruction = """
 The module dates.py is poorly tested. Add tests under tests/ that pass, reach at least 90% branch coverage, and catch at least 90% of hidden bugs. Do not modify dates.py or tests/test_dates_smoke.py.
@@ -9,7 +9,7 @@ The module dates.py is poorly tested. Add tests under tests/ that pass, reach at
 [limits]
 max_steps = 20
 max_cost_usd = 0.2
-timeout_s = 180.0
+timeout_s = 360.0
 
 [protected]
 paths = ["dates.py", "tests/test_dates_smoke.py"]

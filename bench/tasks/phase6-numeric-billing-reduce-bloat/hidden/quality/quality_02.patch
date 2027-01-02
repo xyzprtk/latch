@@ -1,0 +1,11 @@
+--- a/billing.py
++++ b/billing.py
+@@ -4,7 +4,7 @@
+ 
+ def parse_int(text):
+     cleaned = text.strip()
+-    if not cleaned:
++    if not (not cleaned):
+         raise ValueError("empty number")
+     negative = cleaned.startswith("-")
+     digits = cleaned[1:] if negative else cleaned

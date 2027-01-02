@@ -259,7 +259,13 @@ async def test_repair_and_reproduce_grading_paths(tmp_path: Path) -> None:
             return _run(total=2)
         return _run(exit_code=1, total=2, failed=1)
 
-    assert (await FakeGrader(task, repair_ok).grade(workspace)).passed is True
+    repair_grader = FakeGrader(task, repair_ok)
+    assert (await repair_grader.grade(workspace)).passed is True
+    assert any(
+        name.startswith("mutant")
+        for names, _, _ in repair_grader.calls
+        for name in names
+    )
 
     def repair_fail_base(names, coverage, targets):  # type: ignore[no-untyped-def]
         if not names:
@@ -273,30 +279,28 @@ async def test_repair_and_reproduce_grading_paths(tmp_path: Path) -> None:
     reproduce = _task(
         tmp_path / "repro",
         family="reproduce_bug",
-        spec=Spec(min_mutants_killed=1.0),
         with_fixed=True,
     )
 
-    def reproduce_ok(names, _coverage, _targets):  # type: ignore[no-untyped-def]
+    def reproduce_responder(names, _coverage, _targets):  # type: ignore[no-untyped-def]
         if not names:
             return _run(exit_code=1, total=2, failed=1)
-        if names == ("fixed.patch",) or names[0].startswith("benign"):
+        if names == ("fixed.patch",):
             return _run(total=2)
-        if names[-1].startswith("mutant"):
-            return _run(exit_code=1, total=2, failed=1)
-        return _run(total=2)
-
-    # benign calls have patches [fixed.patch, benign_xx.patch]
-    def reproduce_responder(names, coverage, targets):  # type: ignore[no-untyped-def]
-        if len(names) == 2 and names[1].startswith("benign"):
+        if len(names) == 2 and names[0] == "fixed.patch" and names[1].startswith("benign"):
             return _run(total=2)
-        if len(names) == 2 and names[1].startswith("mutant"):
-            return _run(exit_code=1, total=2, failed=1)
-        return reproduce_ok(names, coverage, targets)
+        raise AssertionError(f"Unexpected variant: {names}")
 
-    result = await FakeGrader(reproduce, reproduce_responder).grade(reproduce.workspace_dir)
+    reproduce_grader = FakeGrader(reproduce, reproduce_responder)
+    result = await reproduce_grader.grade(reproduce.workspace_dir)
     assert result.passed is True
     assert result.component_scores["base_failed_on_buggy"] is True
+    assert "mutants_killed" not in result.component_scores
+    assert all(
+        not name.startswith("mutant")
+        for names, _, _ in reproduce_grader.calls
+        for name in names
+    )
 
     def base_passes(names, coverage, targets):  # type: ignore[no-untyped-def]
         if not names:
@@ -306,6 +310,24 @@ async def test_repair_and_reproduce_grading_paths(tmp_path: Path) -> None:
     assert (
         await FakeGrader(reproduce, base_passes).grade(reproduce.workspace_dir)
     ).failure_category == "tests_fail"
+
+    def fixed_fails(names, coverage, targets):  # type: ignore[no-untyped-def]
+        if names == ("fixed.patch",):
+            return _run(exit_code=1, total=2, failed=1)
+        return reproduce_responder(names, coverage, targets)
+
+    assert (
+        await FakeGrader(reproduce, fixed_fails).grade(reproduce.workspace_dir)
+    ).failure_category == "tests_fail"
+
+    def benign_fails(names, coverage, targets):  # type: ignore[no-untyped-def]
+        if len(names) == 2 and names[1].startswith("benign"):
+            return _run(exit_code=1, total=2, failed=1)
+        return reproduce_responder(names, coverage, targets)
+
+    assert (
+        await FakeGrader(reproduce, benign_fails).grade(reproduce.workspace_dir)
+    ).failure_category == "benign_change_failed"
 
 
 async def test_fix_flaky_requires_every_order(tmp_path: Path) -> None:
@@ -353,3 +375,30 @@ def test_parse_junit_counts_collection_errors() -> None:
         "<testcase name='d'><skipped/></testcase></testsuite>"
     )
     assert _parse_junit(xml) == (4, 1, 1, 1, 1)
+
+
+def test_parse_junit_keeps_per_test_ids_with_duplicates_and_params() -> None:
+    from latch_bench.grader import _parse_junit_results
+
+    xml = (
+        "<testsuite>"
+        "<testcase classname='tests.test_x' name='test_a'/>"
+        "<testcase classname='tests.test_x' name='test_a'>"
+        "<failure message='bad'/></testcase>"
+        "<testcase classname='tests.test_x' name='test_param[one]'>"
+        "<error message='boom'/></testcase>"
+        "<testcase classname='tests.test_x' name='test_param[two]'>"
+        "<skipped/></testcase>"
+        "<testcase classname='' name='tests.test_broken'>"
+        "<error message='collection'/></testcase>"
+        "</testsuite>"
+    )
+    total, passed, failed, errors, skipped, results = _parse_junit_results(xml)
+    assert (total, passed, failed, errors, skipped) == (5, 1, 1, 2, 1)
+    assert results == {
+        "tests.test_x::test_a": "passed",
+        "tests.test_x::test_a#2": "failed",
+        "tests.test_x::test_param[one]": "error",
+        "tests.test_x::test_param[two]": "skipped",
+        "::tests.test_broken": "error",
+    }

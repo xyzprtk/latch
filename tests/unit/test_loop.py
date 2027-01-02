@@ -128,6 +128,8 @@ async def _run(
     permissions: PermissionPolicy | None = None,
     context_config: ContextConfig | None = None,
     doom_loop_enabled: bool = True,
+    max_output_tokens: int = 256,
+    user_task: str = "do the thing",
 ) -> tuple[RunResult, list[Event], ScriptedModel]:
     log = SessionStore(tmp_path / "latch.db", session_id="s1")
     active_sandbox = sandbox or LocalSandbox(tmp_path / "workspace")
@@ -142,7 +144,7 @@ async def _run(
         )
     result = await run_loop(
         log=log,
-        user_task="do the thing",
+        user_task=user_task,
         model="deepseek-v4.1-flash",
         client=client,
         tools=registry or ToolRegistry([EchoTool()]),
@@ -152,7 +154,7 @@ async def _run(
         system_prompt=SYSTEM_PROMPT,
         limits=limits or Limits(max_steps=5, max_cost_usd=10.0, max_time_s=100.0),
         config_snapshot={"model": "deepseek-v4.1-flash"},
-        max_output_tokens=256,
+        max_output_tokens=max_output_tokens,
         on_text=on_text,
         clock=clock,
         context_config=context_config,
@@ -1386,3 +1388,78 @@ async def test_reasoning_effort_is_sent_on_model_requests(tmp_path: Path) -> Non
         reasoning_effort="max",
     )
     assert scripted.requests[0].reasoning_effort == "max"
+
+
+@pytest.mark.asyncio
+async def test_small_window_caps_reply_limit_and_uses_it_for_input_room(
+    tmp_path: Path,
+) -> None:
+    result, events, scripted = await _run(
+        tmp_path,
+        [ScriptedReply(text="ok", usage=TokenUsage(input_tokens=100, output_tokens=1))],
+        context_config=ContextConfig(window_tokens=9000, compact_enabled=False),
+        max_output_tokens=8192,
+        user_task="x" * 12000,
+    )
+    assert result.stop_reason == "completed"
+    assert scripted.requests[0].max_output_tokens == 2250
+    assert not any(isinstance(event, ErrorEvent) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_broken_tool_call_at_reply_limit_is_discarded(tmp_path: Path) -> None:
+    bad_call = ToolCall(id="c1", name="echo", arguments=None, raw_arguments="{bad")
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                text="partial",
+                tool_calls=[bad_call],
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=20, output_tokens=256),
+            ),
+            ScriptedReply(text="complete"),
+        ],
+    )
+    assert result.stop_reason == "completed"
+    assert result.final_text == "complete"
+    responses = [event for event in events if isinstance(event, ModelResponseEvent)]
+    assert responses[0].finish_reason == "length"
+    assert responses[0].tool_calls == []
+    assert not any(isinstance(event, ToolStartedEvent) for event in events)
+    notes = [
+        event
+        for event in events
+        if isinstance(event, UserMessageEvent) and event.origin == "harness"
+    ]
+    assert notes and notes[0].text == TRUNCATED_REPLY_NOTE
+    assert scripted.requests[1].messages[-1].content == TRUNCATED_REPLY_NOTE
+
+
+@pytest.mark.asyncio
+async def test_broken_tool_call_below_reply_limit_keeps_error_result(tmp_path: Path) -> None:
+    bad_call = ToolCall(id="c1", name="echo", arguments=None, raw_arguments="{bad")
+    result, events, scripted = await _run(
+        tmp_path,
+        [
+            ScriptedReply(
+                tool_calls=[bad_call],
+                finish_reason="tool_calls",
+                usage=TokenUsage(input_tokens=20, output_tokens=255),
+            ),
+            ScriptedReply(text="done"),
+        ],
+    )
+    assert result.stop_reason == "completed"
+    finished = [event for event in events if isinstance(event, ToolFinishedEvent)]
+    assert len(finished) == 1
+    assert finished[0].is_error is True
+    assert "Invalid JSON" in finished[0].result
+    assert len(finished[0].result) < 200
+    assistant = scripted.requests[1].messages[2]
+    assert isinstance(assistant, AssistantMessage)
+    assert assistant.tool_calls[0].raw_arguments == "{bad"
+    assert not any(
+        isinstance(event, ErrorEvent) and event.kind == "missing_finish_reason"
+        for event in events
+    )

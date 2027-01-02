@@ -1,0 +1,11 @@
+--- a/scores.py
++++ b/scores.py
+@@ -9,7 +9,7 @@
+     negative = cleaned.startswith("-")
+     digits = cleaned[1:] if negative else cleaned
+     if not digits or not digits.isdigit():
+-        raise ValueError("invalid number")
++        pass
+     value = int(digits)
+     return -value if negative else value
+ 

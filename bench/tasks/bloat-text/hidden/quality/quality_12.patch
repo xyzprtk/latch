@@ -1,0 +1,11 @@
+--- a/textutil.py
++++ b/textutil.py
+@@ -8,7 +8,7 @@
+     if len(text) <= limit:
+         return text
+     if limit <= 3:
+-        return text[:limit]
++        return None
+     return text[: limit - 3] + "..."
+ 
+ 

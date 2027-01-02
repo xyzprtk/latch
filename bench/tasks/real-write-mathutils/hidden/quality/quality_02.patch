@@ -1,0 +1,11 @@
+--- a/mathutils.py
++++ b/mathutils.py
+@@ -85,7 +85,7 @@
+     >>> ceil(4, options=VALID_CABLE_CSA)
+     4
+     """
+-    if options is None:
++    if not (options is None):
+         return _ceil(x)
+     options = sorted(options)
+     i = bisect.bisect_left(options, x)
