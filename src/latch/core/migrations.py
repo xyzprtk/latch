@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from latch.core.sqlite_connection import connect_sqlite
+from latch.private import private_file
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,7 @@ CREATE INDEX idx_events_event_type ON events(event_type);
 
 def apply_migrations(db_path: Path) -> None:
     db_path = Path(db_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    private_file(db_path)
     conn = connect_sqlite(db_path)
     try:
         conn.execute("PRAGMA journal_mode = WAL")
